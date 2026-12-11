@@ -53,6 +53,7 @@ UPGRADES.sort((a, b) => a.cost - b.cost);
 
 const SAVE_KEY = 'neonYatai_v1';
 const FAME_BONUS = 0.1;
+const FAME_BASE = 2e8; // first Fame at ¥200M (aim: 15-20 min for a real player)
 
 // ---------- State ----------
 function freshState() {
@@ -118,7 +119,7 @@ function buyAmount(i) {
   return +S.buyMode;
 }
 function earn(v) { S.money += v; S.runEarned += v; S.allEarned += v; }
-const fameGain = () => Math.floor(Math.sqrt(S.runEarned / 1e9));
+const fameGain = () => Math.floor(Math.sqrt(S.runEarned / FAME_BASE));
 
 // ---------- Formatting ----------
 const SUF = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
@@ -700,7 +701,7 @@ function buildDistrict() {
     '<p>Earned on this street: <b>' + yen(S.runEarned) + '</b></p>' +
     '<p>Move to a bigger district to turn your earnings into Fame. Stalls, cooks and Neon Signs reset; Fame stays.</p>' +
     '<p>Fame you would gain now: <b class="big" id="fameNow">' + g + '</b></p>' +
-    '<p><small>First Fame at ' + yen(1e9) + ' earned on one street.</small></p>' +
+    '<p><small>First Fame at ' + yen(FAME_BASE) + ' earned on one street.</small></p>' +
     '<button id="btnMove" class="claim big" ' + (g < 1 ? 'disabled style="opacity:.4;animation:none"' : '') + '>Move District (+' + g + ' Fame)</button>' +
     '<div class="sect" style="margin-top:16px">STATS</div>' +
     '<p>Orders served: ' + fmt(S.stats.cycles) + ' · Critics caught: ' + S.stats.critics + ' · Daily streak: ' + S.streak + ' day' + (S.streak === 1 ? '' : 's') + '</p>' +
