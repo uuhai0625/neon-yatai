@@ -33,7 +33,7 @@ const STALLS = [
   { id: 'gyoza',    name: 'Gyoza Stall',    sign: '餃子',     icon: '🥟', color: '#5cff8a', base: 1.5e6, g: 1.12, time: 24,   rev: 160e3, cook: 200e6 },
   { id: 'taiyaki',  name: 'Taiyaki Window', sign: 'たい焼き', icon: '🐟', color: '#ff6a3d', base: 40e6,  g: 1.11, time: 96,   rev: 3.2e6, cook: 5e9 },
   { id: 'kakigori', name: 'Kakigori Booth', sign: 'かき氷',   icon: '🍧', color: '#7ad7ff', base: 1e9,   g: 1.10, time: 384,  rev: 50e6,  cook: 120e9 },
-  { id: 'sake',     name: 'Neon Sake Bar',  sign: '酒',       icon: '🍶', color: '#ff2e5b', base: 30e9,  g: 1.09, time: 1536, rev: 1.2e9, cook: 3e12 },
+  { id: 'sake',     name: 'Neon Tea House', sign: 'お茶',     icon: '🍵', color: '#ff2e5b', base: 30e9,  g: 1.09, time: 1536, rev: 1.2e9, cook: 3e12 },
 ];
 const SPEED_AT = [10, 25, 50, 100, 150, 200, 300, 400, 500];
 
