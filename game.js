@@ -1,5 +1,22 @@
 /* Neon Yatai — idle food-stall tycoon on a rainy neon street. Vanilla JS + Canvas, no assets. */
-(() => {
+// Saves go through the CrazyGames SDK Data Module (same API as localStorage, synced to the player's account).
+// Without the SDK (local dev, other hosts) or if init fails/stalls, plain localStorage is used.
+let STORE = window.localStorage, SDK = null;
+(async () => {
+  try {
+    if (window.CrazyGames && window.CrazyGames.SDK) {
+      await Promise.race([window.CrazyGames.SDK.init(), new Promise((_, no) => setTimeout(() => no(new Error('sdk timeout')), 5000))]);
+      SDK = window.CrazyGames.SDK;
+      if (SDK.environment !== 'disabled' && SDK.data) {
+        STORE = SDK.data;
+        // one-time migration of a save made before the Data Module existed
+        if (!STORE.getItem('neonYatai_v1')) { const old = localStorage.getItem('neonYatai_v1'); if (old) STORE.setItem('neonYatai_v1', old); }
+      }
+    }
+  } catch (e) { SDK = null; STORE = window.localStorage; }
+  startGame();
+})();
+function startGame() {
 'use strict';
 // ?trailer&w=1920&h=1080[&rec] = scripted 18s showcase for the hover video (no save, no UI, no cursor)
 const QS = new URLSearchParams(location.search), TRAILER = QS.has('trailer');
@@ -53,7 +70,7 @@ let S = load() || freshState();
 function load() {
   if (TRAILER) return null;
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = STORE.getItem(SAVE_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw), f = freshState();
     const s = Object.assign(f, d);
@@ -65,7 +82,7 @@ function load() {
 function save() {
   if (TRAILER) return;
   S.lastSave = Date.now();
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
+  try { STORE.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
 }
 
 // ---------- Economy ----------
@@ -691,7 +708,7 @@ function buildDistrict() {
     '<p style="margin-top:14px"><button id="btnReset" class="pill">Reset save</button></p></div>';
   const mv = $('btnMove'); if (mv && g >= 1) mv.addEventListener('click', () => { moveDistrict(); buildDistrict(); });
   $('btnReset').addEventListener('click', () => {
-    if (confirm('Erase all progress and start over?')) { localStorage.removeItem(SAVE_KEY); S = freshState(); S.lastSave = Date.now(); checkNewDay(); buildStallRows(); buildDistrict(); save(); }
+    if (confirm('Erase all progress and start over?')) { STORE.removeItem(SAVE_KEY); S = freshState(); S.lastSave = Date.now(); checkNewDay(); buildStallRows(); buildDistrict(); save(); }
   });
 }
 
@@ -806,6 +823,5 @@ if (TRAILER) runTrailer(); else offlineCatchUp();
 if (isNewDay && S.stats.cycles > 0 && $('modal').classList.contains('hidden')) toast('New day! Fresh Daily Goals are up.');
 save();
 if (!FRAMES) requestAnimationFrame(frame);
-// CrazyGames SDK hook (only if the SDK script is added later for Full Launch)
-try { if (window.CrazyGames && window.CrazyGames.SDK) window.CrazyGames.SDK.init().then(() => window.CrazyGames.SDK.game.gameplayStart()).catch(() => {}); } catch (e) {}
-})();
+try { if (SDK && SDK.game) SDK.game.gameplayStart(); } catch (e) {}
+}
