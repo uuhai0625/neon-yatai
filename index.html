@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta name="robots" content="noindex">
 <meta charset="utf-8">
+<meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Neon Yatai</title>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
 <canvas id="street" aria-label="Night street with your food stalls"></canvas>
@@ -13,9 +13,11 @@
 <div id="top">
   <div class="money"><span id="money">¥0</span><small id="rate">¥0 / sec</small></div>
   <div id="boost" class="boost hidden" title="Festival Boost: all income x2"></div>
+  <div id="combo" class="combo hidden"><span id="comboTxt"></span><div class="cbar"><i id="comboBar"></i></div></div>
   <div class="topbtns">
     <button id="btnDaily" class="pill" aria-label="Daily goals">Daily <b id="dailyDot" class="dot hidden"></b></button>
-    <button id="btnSound" class="pill" aria-label="Sound on or off">Sound: On</button>
+    <button id="btnSound" class="pill" aria-label="Sound effects on or off">Sound</button>
+    <button id="btnMusic" class="pill" aria-label="Music on or off">Music</button>
   </div>
 </div>
 
@@ -48,12 +50,14 @@
     <h2 id="mTitle"></h2>
     <div id="mBody"></div>
     <button id="mOk" class="claim big">OK</button>
+    <button id="mCancel" class="pill hidden" style="margin-left:8px">Cancel</button>
   </div>
 </div>
 
 <div id="toast" class="toast hidden"></div>
+<div id="hand" class="hand hidden" aria-hidden="true">👆</div>
 
 <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
-<script src="game.js?v=14"></script>
+<script src="game.js?v=21"></script>
 </body>
 </html>

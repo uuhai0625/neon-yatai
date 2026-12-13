@@ -1,7 +1,9 @@
-/* Neon Yatai — idle food-stall tycoon on a rainy neon street. Vanilla JS + Canvas, no assets. */
+/* Neon Yatai — idle food-stall tycoon on a rainy neon street. Vanilla JS + Canvas. Art in assets/ (falls back to drawn shapes). */
 // Saves go through the CrazyGames SDK Data Module (same API as localStorage, synced to the player's account).
 // Without the SDK (local dev, other hosts) or if init fails/stalls, plain localStorage is used.
-let STORE = window.localStorage, SDK = null;
+function memStore() { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
+let LOCAL; try { LOCAL = window.localStorage; LOCAL.getItem('x'); } catch (e) { LOCAL = memStore(); } // storage blocked in some iframes
+let STORE = LOCAL, SDK = null;
 (async () => {
   try {
     if (window.CrazyGames && window.CrazyGames.SDK) {
@@ -10,30 +12,36 @@ let STORE = window.localStorage, SDK = null;
       if (SDK.environment !== 'disabled' && SDK.data) {
         STORE = SDK.data;
         // one-time migration of a save made before the Data Module existed
-        if (!STORE.getItem('neonYatai_v1')) { const old = localStorage.getItem('neonYatai_v1'); if (old) STORE.setItem('neonYatai_v1', old); }
+        // keep whichever save is newer (a local save can exist if an earlier SDK init timed out)
+        try {
+          const cloud = STORE.getItem('neonYatai_v1'), old = LOCAL.getItem('neonYatai_v1');
+          const ts = r => { try { return JSON.parse(r).lastSave || 0; } catch (e) { return 0; } };
+          if (old && (!cloud || ts(old) > ts(cloud))) STORE.setItem('neonYatai_v1', old);
+        } catch (e) {}
+        try { SDK.game.loadingStart(); } catch (e) {}
       }
     }
-  } catch (e) { SDK = null; STORE = window.localStorage; }
+  } catch (e) { SDK = null; STORE = LOCAL; }
   startGame();
 })();
 function startGame() {
 'use strict';
-// ?trailer&w=1920&h=1080[&rec] = scripted 18s showcase for the hover video (no save, no UI, no cursor)
+// ?trailer&w=1920&h=1080[&rec|&frames] = scripted showcase for the hover video (no save, no UI, no cursor)
 const QS = new URLSearchParams(location.search), TRAILER = QS.has('trailer');
 const TW = +QS.get('w') || 1920, TH = +QS.get('h') || 1080;
 const FRAMES = TRAILER && QS.has('frames'); // render frame-by-frame at a fixed 1/60 s and upload each one
-let SIMCLOCK = null;
+let SIMCLOCK = null, DT_NOW = 1 / 60;
 
 // ---------- Data ----------
 const STALLS = [
-  { id: 'ramen',    name: 'Ramen Cart',     sign: 'ラーメン', icon: '🍜', color: '#ff3fa4', base: 5,     g: 1.07, time: 1,    rev: 1,     cook: 1e3 },
-  { id: 'yakitori', name: 'Yakitori Grill', sign: '焼き鳥',   icon: '🍗', color: '#ffb02e', base: 100,   g: 1.15, time: 3,    rev: 60,    cook: 20e3 },
-  { id: 'oden',     name: 'Oden Pot',       sign: 'おでん',   icon: '🍢', color: '#2ff3ff', base: 2.5e3, g: 1.14, time: 6,    rev: 900,   cook: 400e3 },
-  { id: 'takoyaki', name: 'Takoyaki Stand', sign: 'たこ焼き', icon: '🐙', color: '#9b5cff', base: 60e3,  g: 1.13, time: 12,   rev: 12e3,  cook: 8e6 },
-  { id: 'gyoza',    name: 'Gyoza Stall',    sign: '餃子',     icon: '🥟', color: '#5cff8a', base: 1.5e6, g: 1.12, time: 24,   rev: 160e3, cook: 200e6 },
-  { id: 'taiyaki',  name: 'Taiyaki Window', sign: 'たい焼き', icon: '🐟', color: '#ff6a3d', base: 40e6,  g: 1.11, time: 96,   rev: 3.2e6, cook: 5e9 },
-  { id: 'kakigori', name: 'Kakigori Booth', sign: 'かき氷',   icon: '🍧', color: '#7ad7ff', base: 1e9,   g: 1.10, time: 384,  rev: 50e6,  cook: 120e9 },
-  { id: 'sake',     name: 'Neon Tea House', sign: 'お茶',     icon: '🍵', color: '#ff2e5b', base: 30e9,  g: 1.09, time: 1536, rev: 1.2e9, cook: 3e12 },
+  { id: 'ramen',    name: 'Ramen Cart',     sub: 'noodle soup',        sign: 'ラーメン', icon: '🍜', color: '#ff3fa4', base: 5,     g: 1.07, time: 1,    rev: 1,     cook: 1e3 },
+  { id: 'yakitori', name: 'Yakitori Grill', sub: 'chicken skewers',    sign: '焼き鳥',   icon: '🍗', color: '#ffa02e', base: 100,   g: 1.15, time: 3,    rev: 60,    cook: 20e3 },
+  { id: 'oden',     name: 'Oden Pot',       sub: 'warm hot pot',       sign: 'おでん',   icon: '🍢', color: '#2ff3ff', base: 2.5e3, g: 1.14, time: 6,    rev: 900,     cook: 300e3 },
+  { id: 'takoyaki', name: 'Takoyaki Stand', sub: 'octopus balls',      sign: 'たこ焼き', icon: '🐙', color: '#a36bff', base: 60e3,  g: 1.13, time: 12,   rev: 18e3,    cook: 5e6 },
+  { id: 'gyoza',    name: 'Gyoza Stall',    sub: 'crispy dumplings',   sign: '餃子',     icon: '🥟', color: '#ff4a4a', base: 1.5e6, g: 1.12, time: 24,   rev: 360e3,   cook: 90e6 },
+  { id: 'taiyaki',  name: 'Taiyaki Window', sub: 'fish-shaped cakes',  sign: 'たい焼き', icon: '🐟', color: '#ffd23a', base: 40e6,  g: 1.11, time: 48,   rev: 7.68e6,  cook: 1.5e9 },
+  { id: 'kakigori', name: 'Kakigori Booth', sub: 'rainbow shaved ice', sign: 'かき氷',   icon: '🍧', color: '#4aa8ff', base: 1e9,   g: 1.10, time: 96,   rev: 153.6e6, cook: 25e9 },
+  { id: 'sake',     name: 'Neon Tea House', sub: 'matcha tea',         sign: 'お茶',     icon: '🍵', color: '#7be36b', base: 30e9,  g: 1.09, time: 192,  rev: 3.456e9, cook: 600e9, art: 'tea' },
 ];
 const SPEED_AT = [10, 25, 50, 100, 150, 200, 300, 400, 500];
 
@@ -53,7 +61,45 @@ UPGRADES.sort((a, b) => a.cost - b.cost);
 
 const SAVE_KEY = 'neonYatai_v1';
 const FAME_BONUS = 0.1;
-const FAME_BASE = 2e8; // first Fame at ¥200M (aim: 15-20 min for a real player)
+const FAME_BASE = 1e8; // Fame = sqrt(earned / base): ~5 Fame (x1.5) around 12-15 min in a balance sim
+const MIN_MOVE = 5;    // moving earlier than this wipes progress for too little
+const TAP_SEC = 0.25;  // each tap pushes a stall's cooking forward by this many seconds
+const tapPush = ct => Math.max(TAP_SEC / ct, 0.03); // ...but at least 3% of a cycle, so slow stalls still answer taps
+const COMBO_MAX = 50, COMBO_STEP = 0.02; // combo x1.00 .. x2.00 on all income while you keep tapping
+
+// ---------- Art ----------
+const ART = {};
+let artPending = 0, booted = false;
+function loadArt(name, src) {
+  const im = new Image(); artPending++;
+  const done = () => { artPending--; if (!artPending) artReady(); };
+  im.onload = () => { ART[name] = im; if (name.startsWith('stall_')) makeGlow(name, im); if (name === 'bg' && bgCanvas) buildBg(); done(); };
+  im.onerror = done;
+  im.src = src;
+}
+function artReady() { if (TRAILER) return; try { if (SDK && SDK.game) SDK.game.loadingStop(); } catch (e) {} booted = true; gpSync(); }
+// tell CrazyGames when the player is actually playing (not in a dialog, not hidden, not in an ad)
+let gpOn = false, adPlaying = false;
+function gpSync() {
+  const want = booted && !document.hidden && !adPlaying && document.getElementById('modal').classList.contains('hidden');
+  if (want === gpOn) return; gpOn = want;
+  try { if (SDK && SDK.game) want ? SDK.game.gameplayStart() : SDK.game.gameplayStop(); } catch (e) {}
+}
+const artId = s => s.art || s.id;
+loadArt('bg', 'assets/bg_street.webp');
+STALLS.forEach(s => { loadArt('stall_' + artId(s), 'assets/stall_' + artId(s) + '.webp'); loadArt('icon_' + artId(s), 'assets/icon_' + artId(s) + '.webp'); });
+['cust_a', 'cust_b', 'cust_vip'].forEach(k => loadArt(k, 'assets/' + k + '.webp'));
+const GLOW = {};
+function makeGlow(name, im) {
+  // soft colored halo behind a cut-out cart (neon light that the cut-out lost)
+  const s = STALLS.find(x => 'stall_' + artId(x) === name); if (!s) return;
+  const sc = 0.25, pad = 40, c = document.createElement('canvas');
+  c.width = Math.round(im.width * sc) + pad * 2; c.height = Math.round(im.height * sc) + pad * 2;
+  const g = c.getContext('2d');
+  g.filter = 'blur(14px)'; g.drawImage(im, pad, pad, im.width * sc, im.height * sc);
+  g.filter = 'none'; g.globalCompositeOperation = 'source-in'; g.fillStyle = s.color; g.fillRect(0, 0, c.width, c.height);
+  GLOW[name] = { c, sc, pad };
+}
 
 // ---------- State ----------
 function freshState() {
@@ -61,9 +107,9 @@ function freshState() {
     money: 0, runEarned: 0, allEarned: 0, fame: 0, district: 1,
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
-    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0 },
+    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0 },
     daily: null, streak: 0, lastDay: '',
-    boostUntil: 0, lastSave: Date.now(), mute: false, buyMode: '1',
+    boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
   };
 }
 let S = load() || freshState();
@@ -77,19 +123,27 @@ function load() {
     const s = Object.assign(f, d);
     s.stats = Object.assign(freshState().stats, d.stats || {});
     s.stalls = STALLS.map((_, i) => Object.assign({ n: 0, cook: false, prog: 0, run: false }, (d.stalls || [])[i] || {}));
+    if (typeof s.music !== 'boolean') s.music = true;
     return s;
   } catch (e) { return null; }
 }
+let saveSoonT = 0;
+function saveSoon() { if (!saveSoonT) saveSoonT = setTimeout(() => { saveSoonT = 0; save(); }, 800); } // bursts of buys -> one write
 function save() {
   if (TRAILER) return;
   S.lastSave = Date.now();
   try { STORE.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
 }
 
+// ---------- Combo ----------
+const perfNow = () => (SIMCLOCK !== null ? SIMCLOCK : performance.now());
+const combo = { n: 0, last: 0 };
+const comboMult = () => 1 + Math.min(COMBO_MAX, Math.floor(combo.n)) * COMBO_STEP;
+
 // ---------- Economy ----------
 const fameMult = () => 1 + S.fame * FAME_BONUS;
 const boostMult = () => (Date.now() < S.boostUntil ? 2 : 1);
-const globalMult = () => fameMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1);
+const globalMult = () => fameMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * comboMult();
 function stallMult(i) {
   let m = 1;
   for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.mult && (u.stall === i || u.stall === -1)) m *= u.mult; }
@@ -104,6 +158,7 @@ function incomePerSec(onlyCooked = true, gm = globalMult()) {
   STALLS.forEach((_, i) => { const st = S.stalls[i]; if (st.n > 0 && (st.cook || !onlyCooked)) t += cycleRev(i, gm) / cycleTime(i); });
   return t;
 }
+const baseIncome = () => incomePerSec(false, fameMult()); // for rewards: ignores temporary boosts
 function offlineCapH() { let h = 4; for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.off) h = Math.max(h, u.off); } return h; }
 function costFor(i, k) {
   const s = STALLS[i], n = S.stalls[i].n;
@@ -111,7 +166,8 @@ function costFor(i, k) {
 }
 function maxAffordable(i) {
   const s = STALLS[i], n = S.stalls[i].n;
-  const k = Math.floor(Math.log(S.money * (s.g - 1) / (s.base * Math.pow(s.g, n)) + 1) / Math.log(s.g));
+  let k = Math.floor(Math.log(S.money * (s.g - 1) / (s.base * Math.pow(s.g, n)) + 1) / Math.log(s.g));
+  while (k > 0 && costFor(i, k) > S.money) k--; // float error at the boundary
   return Math.max(0, k);
 }
 function buyAmount(i) {
@@ -120,12 +176,13 @@ function buyAmount(i) {
 }
 function earn(v) { S.money += v; S.runEarned += v; S.allEarned += v; }
 const fameGain = () => Math.floor(Math.sqrt(S.runEarned / FAME_BASE));
+const nextLot = () => { for (let i = 1; i < STALLS.length; i++) if (S.stalls[i].n === 0) return S.stalls[i - 1].n > 0 ? i : -1; return -1; };
 
 // ---------- Formatting ----------
 const SUF = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
 function fmt(n) {
   if (!isFinite(n)) return '∞';
-  if (n < 1000) return n < 10 && n % 1 ? n.toFixed(1) : Math.floor(n).toString();
+  if (n < 1000) return Math.floor(n).toString();
   let k = Math.min(SUF.length - 1, Math.floor(Math.log10(n) / 3));
   const v = n / Math.pow(1000, k);
   return (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.floor(v)) + SUF[k];
@@ -139,37 +196,98 @@ function fmtTime(sec) {
   return Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
 }
 
-// ---------- Sound (tiny WebAudio blips) ----------
-let ac = null;
-function blip(freq = 660, dur = 0.08, type = 'square', vol = 0.05) {
-  if (S.mute) return;
+// ---------- Audio: sound effects, rain and a soft lo-fi loop, all made in WebAudio ----------
+const AU = { ctx: null, sfx: null, music: null, rain: null, next: 0, step: 0, timer: 0 };
+function audioInit() {
+  if (AU.ctx || TRAILER) return;
   try {
-    ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type; o.frequency.value = freq; g.gain.value = vol;
-    g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
-    o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
-  } catch (e) { /* audio unavailable */ }
+    const C = AU.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const master = C.createGain(); master.gain.value = 0.9; master.connect(C.destination);
+    AU.sfx = C.createGain(); AU.sfx.gain.value = S.mute ? 0 : 1; AU.sfx.connect(master);
+    AU.music = C.createGain(); AU.music.gain.value = S.music ? 1 : 0; AU.music.connect(master);
+    // echo for the plucks
+    AU.delay = C.createDelay(1); AU.delay.delayTime.value = 0.36;
+    const fb = C.createGain(); fb.gain.value = 0.32; const dl = C.createGain(); dl.gain.value = 0.35;
+    AU.delay.connect(fb).connect(AU.delay); AU.delay.connect(dl).connect(AU.music);
+    // rain: filtered noise
+    const buf = C.createBuffer(1, C.sampleRate * 2, C.sampleRate), d = buf.getChannelData(0);
+    for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1;
+    const src = C.createBufferSource(); src.buffer = buf; src.loop = true;
+    const bp = C.createBiquadFilter(); bp.type = 'lowpass'; bp.frequency.value = 2400;
+    const hp = C.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 500;
+    const rg = C.createGain(); rg.gain.value = 0.035;
+    src.connect(bp).connect(hp).connect(rg).connect(AU.music); src.start();
+    AU.next = C.currentTime + 0.1;
+    AU.timer = setInterval(musicTick, 100);
+  } catch (e) { AU.ctx = null; }
+}
+let voices = 0;
+function tone(freq, dur, { type = 'sine', vol = 0.1, at = 0, dest = null, attack = 0.005, cutoff = 0 } = {}) {
+  const C = AU.ctx; if (!C) return;
+  if (!dest && (S.mute || platformMuted() || voices > 24)) return; // sound effects: skip when muted or when too many are ringing
+  if (!dest) { voices++; }
+  const t = (at || C.currentTime);
+  const o = C.createOscillator(), g = C.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  let node = o;
+  if (cutoff) { const f = C.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = cutoff; o.connect(f); node = f; }
+  node.connect(g).connect(dest || AU.sfx); o.start(t); o.stop(t + dur + 0.05);
+  if (!dest) o.onended = () => { voices--; };
+}
+const MIDI = m => 440 * Math.pow(2, (m - 69) / 12);
+// Fmaj7 - Em7 - Dm7 - Cmaj7 (iii-ii-I feel), 4 beats each at 78 bpm
+const CHORDS = [[53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59]];
+const PENTA = [72, 74, 76, 79, 81, 84];
+function musicTick() {
+  const C = AU.ctx; if (!C || C.state !== 'running') return;
+  const beat = 60 / 78, eighth = beat / 2;
+  if (!S.music || platformMuted()) { while (AU.next < C.currentTime) { AU.next += eighth; AU.step++; } return; }
+  while (AU.next < C.currentTime + 0.3) {
+    const k = AU.step, bar = Math.floor(k / 8) % 4, pos = k % 8, t = AU.next;
+    if (pos === 0) {
+      for (const m of CHORDS[bar]) tone(MIDI(m), beat * 4.2, { type: 'triangle', vol: 0.016, at: t, dest: AU.music, attack: 0.4, cutoff: 900 });
+      tone(MIDI(CHORDS[bar][0] - 12), beat * 1.8, { type: 'sine', vol: 0.06, at: t, dest: AU.music, attack: 0.02 });
+    }
+    if (pos === 4) tone(MIDI(CHORDS[bar][0] - 12), beat * 1.5, { type: 'sine', vol: 0.045, at: t, dest: AU.music, attack: 0.02 });
+    if ((pos === 2 || pos === 6)) tone(1800, 0.03, { type: 'square', vol: 0.006, at: t, dest: AU.music, cutoff: 6000 }); // soft hat
+    if (Math.random() < (pos % 2 ? 0.22 : 0.38)) {
+      const m = PENTA[Math.floor(Math.random() * PENTA.length)];
+      tone(MIDI(m), 0.5, { type: 'triangle', vol: 0.03, at: t, dest: AU.delay, cutoff: 2600 });
+      tone(MIDI(m), 0.5, { type: 'triangle', vol: 0.03, at: t, dest: AU.music, cutoff: 2600 });
+    }
+    AU.next += eighth; AU.step++;
+  }
+}
+function platformMuted() { try { return !!(SDK && SDK.game && SDK.game.settings && SDK.game.settings.muteAudio); } catch (e) { return false; } }
+function setVolumes() {
+  if (!AU.ctx) return;
+  const pm = platformMuted();
+  AU.sfx.gain.value = S.mute || pm ? 0 : 1; AU.music.gain.value = S.music && !pm ? 1 : 0;
 }
 const sfx = {
-  buy: () => blip(880, 0.07), cash: () => blip(1320, 0.05, 'triangle', 0.04),
-  claim: () => { blip(660, 0.08); setTimeout(() => blip(990, 0.12), 80); },
-  critic: () => { blip(523, 0.08, 'triangle'); setTimeout(() => blip(784, 0.08, 'triangle'), 70); setTimeout(() => blip(1046, 0.15, 'triangle'), 140); },
+  tap: () => { const p = 1 + Math.min(COMBO_MAX, combo.n) * 0.012; tone(520 * p, 0.09, { type: 'triangle', vol: 0.07 }); tone(1040 * p, 0.05, { vol: 0.03 }); },
+  cash: () => { tone(1568, 0.09, { type: 'triangle', vol: 0.05 }); tone(2093, 0.16, { type: 'triangle', vol: 0.04, at: AU.ctx ? AU.ctx.currentTime + 0.06 : 0 }); },
+  buy: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [660, 880, 1320].forEach((f, k) => tone(f, 0.12, { type: 'triangle', vol: 0.06, at: t + k * 0.05 })); },
+  claim: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [784, 988, 1175, 1568].forEach((f, k) => tone(f, 0.22, { type: 'triangle', vol: 0.06, at: t + k * 0.07 })); },
+  critic: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [523, 659, 784, 1046, 1318].forEach((f, k) => tone(f, 0.3, { type: 'triangle', vol: 0.07, at: t + k * 0.08 })); },
+  no: () => tone(180, 0.15, { type: 'square', vol: 0.03, cutoff: 900 }),
 };
 
 // ---------- Goals (first-session guide) ----------
 const own = (i, k) => s => [Math.min(s.stalls[i].n, k), k];
 const GOALS = [
-  { t: 'Tap the Ramen Cart to cook a bowl', c: s => [Math.min(s.stats.cycles, 1), 1], r: 5 },
+  { t: 'Tap the Ramen Cart to cook', c: s => [Math.min(s.stats.taps, 1), 1], r: 5 },
   { t: 'Own 5 Ramen Carts', c: own(0, 5), r: 10 },
-  { t: 'Own 10 Ramen Carts (cooks 2x faster!)', c: own(0, 10), r: 30 },
-  { t: 'Open the Yakitori Grill', c: own(1, 1), r: 40 },
-  { t: 'Hire a Ramen cook — works even when you’re away', c: s => [s.stalls[0].cook ? 1 : 0, 1], r: 100 },
+  { t: 'Own 10 Ramen Carts — cooks 2x faster!', c: own(0, 10), r: 30 },
+  { t: 'Open the Yakitori Grill (tap the empty lot)', c: own(1, 1), r: 40 },
+  { t: 'Hire a Ramen cook (¥1K) — cooks while you’re away', c: s => [s.stalls[0].cook ? 1 : Math.min(0.99, s.money / STALLS[0].cook), 1], r: 100 },
+  { t: 'Tap fast for a x1.40 combo', c: s => [Math.min(s.stats.bestCombo, 20), 20], r: 200 },
   { t: 'Own 25 Ramen Carts', c: own(0, 25), r: 300 },
   { t: 'Own 10 Yakitori Grills', c: own(1, 10), r: 500 },
   { t: 'Open the Oden Pot', c: own(2, 1), r: 800 },
   { t: 'Hire a Yakitori cook', c: s => [s.stalls[1].cook ? 1 : 0, 1], r: 2e3 },
-  { t: 'Catch a Night Critic (glowing lantern)', c: s => [Math.min(s.stats.critics, 1), 1], r: 3e3 },
+  { t: 'Serve a VIP critic (gold umbrella) — tap their stall', c: s => [Math.min(s.stats.critics, 1), 1], r: 3e3 },
   { t: 'Buy a Neon Sign upgrade', c: s => [Math.min(s.ups.filter(id => !id.startsWith('off')).length, 1), 1], r: 5e3 },
   { t: 'Open the Takoyaki Stand', c: own(3, 1), r: 10e3 },
   { t: 'Hire an Oden cook', c: s => [s.stalls[2].cook ? 1 : 0, 1], r: 30e3 },
@@ -181,28 +299,28 @@ const GOALS = [
   { t: 'Open the Taiyaki Window', c: own(5, 1), r: 5e6 },
   { t: 'Earn ¥100M on this street', c: s => [Math.min(s.runEarned, 1e8), 1e8], r: 20e6 },
   { t: 'Open the Kakigori Booth', c: own(6, 1), r: 60e6 },
-  { t: 'Move to a new district (District tab)', c: s => [s.district > 1 ? 1 : 0, 1], r: 0 },
+  { t: 'Reach ' + MIN_MOVE + ' Fame, then Move District (District tab)', c: s => [s.district > 1 ? MIN_MOVE : Math.min(MIN_MOVE, fameGain()), MIN_MOVE], r: 0 },
 ];
 function endlessGoal(k) {
   // after the guide: rolling "own N of stall X" goals
   const i = k % STALLS.length, tier = Math.floor(k / STALLS.length) + 1;
-  const n = [25, 50, 100, 150, 200, 300, 400, 500][Math.min(tier - 1, 7)];
+  const n = tier <= 8 ? [25, 50, 100, 150, 200, 300, 400, 500][tier - 1] : 500 + 100 * (tier - 8); // keeps growing
   return { t: 'Own ' + n + ' ' + STALLS[i].name + 's', c: own(i, n), r: -60 };
 }
 const curGoal = () => S.goal < GOALS.length ? GOALS[S.goal] : endlessGoal(S.goal - GOALS.length);
-function goalReward(g) { return g.r < 0 ? Math.max(1e3, incomePerSec(false) * -g.r) : Math.max(g.r, incomePerSec(false) * 20); }
+function goalReward(g) { return g.r < 0 ? Math.max(1e3, baseIncome() * -g.r) : Math.max(g.r, baseIncome() * 20); }
 
 // ---------- Daily goals ----------
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
 function makeDaily() {
-  const ips = Math.max(5, incomePerSec(false));
+  const ips = Math.max(5, baseIncome());
   const pool = [
     { k: 'cycles', t: 'Serve 300 orders', n: 300 },
     { k: 'buys', t: 'Buy 30 stalls', n: 30 },
-    { k: 'critics', t: 'Catch 3 Night Critics', n: 3 },
+    { k: 'critics', t: 'Serve 3 VIP critics', n: 3 },
     { k: 'playSec', t: 'Run your street for 5 minutes', n: 300 },
     { k: 'earned', t: 'Earn ' + yen(ips * 600), n: ips * 600 },
-    { k: 'taps', t: 'Tap stalls 50 times', n: 50 },
+    { k: 'taps', t: 'Tap stalls 100 times', n: 100 },
   ];
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return { date: today(), all: false, tasks: pool.slice(0, 3).map(p => ({ ...p, from: statVal(p.k), done: false, got: false })) };
@@ -222,57 +340,100 @@ function checkNewDay() {
 const BOOST_MIN = 10;
 function addBoost(min) { S.boostUntil = Math.max(Date.now(), S.boostUntil) + min * 60e3; }
 
-// ---------- Night Critic (golden lantern event) ----------
-const perfNow = () => (SIMCLOCK !== null ? SIMCLOCK : performance.now());
-const critic = { active: false, x: 0, y: 0, t: 0, next: perfNow() + 40e3, rushUntil: 0 };
+// ---------- VIP critic: a gold-umbrella customer who wants 5 quick taps on their stall ----------
+const VIP_TAPS = 5, VIP_TIME = 15;
+const critic = { active: false, stall: -1, need: 0, left: 0, next: perfNow() + 30e3, rushUntil: 0, cust: null };
+const nextCritic = () => perfNow() + 25e3 + Math.random() * 20e3;
 function spawnCritic() {
-  critic.active = true; critic.t = 0; critic.x = area.x - 30; critic.y = area.y + area.h * (0.18 + Math.random() * 0.15);
+  const owned = S.stalls.map((s, i) => s.n > 0 ? i : -1).filter(i => i >= 0);
+  if (!owned.length) return;
+  const i = owned[Math.floor(Math.random() * owned.length)];
+  critic.active = true; critic.stall = i; critic.need = VIP_TAPS; critic.left = VIP_TIME;
+  const q = queues[i];
+  const c = newCustomer(i, 0, true); q.forEach(x => { if (x.slot === 0 && !x.leaving) x.slot = 3; }); // step aside
+  q.unshift(c); critic.cust = c;
+  toast('A VIP critic is waiting! Tap the ' + STALLS[i].name + ' fast');
 }
-function catchCritic() {
-  critic.active = false; critic.next = perfNow() + 50e3 + Math.random() * 50e3;
-  S.stats.critics++; sfx.critic();
-  if (Math.random() < 0.5 || incomePerSec(false) < 1) {
-    const v = Math.max(50, incomePerSec(false) * 60);
-    earn(v); toast('Night Critic loved it! +' + yen(v)); floatText(yen(v), critic.x, critic.y, '#ffd35a');
+function serveCritic() {
+  const c = critic.cust; critic.active = false; critic.next = nextCritic();
+  S.stats.critics++; sfx.critic(); if (c) leaveCustomer(c, true);
+  unstepAside(critic.stall);
+  const fx = stallFx[critic.stall];
+  if (Math.random() < 0.5 || baseIncome() < 1) {
+    const v = Math.max(50, baseIncome() * 30);
+    earn(v); toast('The critic loved it! +' + yen(v)); floatText('+' + yen(v), fx.cx, fx.top - 20, '#ffd35a', 1.6); coinBurst(fx.cx, fx.top + 20, 12);
   } else {
-    critic.rushUntil = perfNow() + 20e3; toast('Critic’s review! Rush hour: x3 income for 20s'); floatText('RUSH x3', critic.x, critic.y, '#ffd35a');
+    critic.rushUntil = perfNow() + 12e3; toast('Rave review! Rush hour: x3 income for 12s'); floatText('RUSH x3', fx.cx, fx.top - 20, '#ffd35a', 1.6);
   }
+}
+function missCritic() {
+  critic.active = false; critic.next = nextCritic();
+  if (critic.cust) leaveCustomer(critic.cust, false);
+  unstepAside(critic.stall);
+}
+function unstepAside(i) { if (i >= 0) queues[i].forEach(x => { if (x.slot === 3) x.slot = queues[i].some(y => y !== x && !y.leaving && y.slot === 0) ? 3 : 0; }); }
+function resetRuntime() { // things that live outside the save
+  critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
+  combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null);
 }
 
 // ---------- Actions ----------
-function tapStall(i) {
+let lastInput = 0;
+function tapStall(i, x, y) {
   const st = S.stalls[i];
   if (st.n <= 0) return;
+  audioInit(); lastInput = perfNow();
   S.stats.taps++;
-  if (!st.run && !st.cook) { st.run = true; st.prog = 0; blip(520 + i * 60, 0.04, 'triangle', 0.03); }
-  stallFx[i].pulse = 1;
+  const now = perfNow();
+  combo.n = now - combo.last < 700 ? Math.min(COMBO_MAX, combo.n + 1) : Math.max(1, combo.n * 0.5);
+  combo.last = now; S.stats.bestCombo = Math.max(S.stats.bestCombo, Math.floor(combo.n));
+  if (!st.run && !st.cook) { st.run = true; st.prog = 0; st.tapCarry = 0; }
+  const push = tapPush(cycleTime(i)); st.prog += push; st.tapCarry = (st.tapCarry || 0) + push; // a tap always pushes the pot forward
+  const fx = stallFx[i]; fx.pulse = 1; fx.ring = 1;
+  if (x !== undefined) sparks(x, y, STALLS[i].color, 5);
+  sfx.tap();
+  if (critic.active && critic.stall === i) {
+    critic.need--; if (critic.cust) critic.cust.hop = 1;
+    if (critic.need <= 0) serveCritic();
+  }
 }
 function buyStall(i) {
   const k = buyAmount(i), c = costFor(i, k);
-  if (S.money < c) return;
-  S.money -= c; S.stalls[i].n += k; S.stats.buys += k; sfx.buy();
-  if (S.stalls[i].n === k) toast(STALLS[i].name + ' is open!');
+  audioInit(); lastInput = perfNow();
+  if (S.money < c) { sfx.no(); return false; }
+  S.money -= c; S.stalls[i].n += k; S.stats.buys += k; sfx.buy(); saveSoon();
+  const fx = stallFx[i]; fx.pulse = 1;
+  if (S.stalls[i].n === k) { toast(STALLS[i].name + ' is open!'); fx.open = 1; if (fx.box) coinBurst(fx.cx, fx.top + fx.box.h * 0.4, 10); }
   const sp = SPEED_AT.find(t => S.stalls[i].n >= t && S.stalls[i].n - k < t);
-  if (sp) toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!');
+  if (sp) { toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!'); fx.open = 1; }
   dirty = true;
+  return true;
+}
+function openLot(i) {
+  // buying from the street always opens exactly one
+  const keep = S.buyMode; S.buyMode = '1'; const ok = buyStall(i); S.buyMode = keep;
+  if (!ok) toast('Need ' + yen(costFor(i, 1)) + ' to open the ' + STALLS[i].name);
 }
 function hireCook(i) {
   const st = S.stalls[i];
+  audioInit(); lastInput = perfNow();
   if (st.cook || st.n <= 0 || S.money < STALLS[i].cook) return;
-  S.money -= STALLS[i].cook; st.cook = true; st.run = true; sfx.claim(); toast('Cook hired! ' + STALLS[i].name + ' now runs by itself.'); dirty = true;
+  S.money -= STALLS[i].cook; st.cook = true; st.run = true; sfx.claim(); toast('Cook hired! ' + STALLS[i].name + ' now runs by itself.'); dirty = true; save();
 }
 function buyUpgrade(id) {
   const u = UPGRADES.find(x => x.id === id);
+  audioInit(); lastInput = perfNow();
   if (!u || S.ups.includes(id) || S.money < u.cost) return;
-  S.money -= u.cost; S.ups.push(id); sfx.claim(); toast(u.name + ': ' + u.desc); dirty = true;
+  S.money -= u.cost; S.ups.push(id); sfx.claim(); toast(u.name + ': ' + u.desc); dirty = true; save();
 }
 function moveDistrict() {
   const g = fameGain();
-  if (g < 1) return;
+  if (g < MIN_MOVE) return;
   const keep = { fame: S.fame + g, district: S.district + 1, allEarned: S.allEarned, stats: S.stats, daily: S.daily,
-    streak: S.streak, lastDay: S.lastDay, mute: S.mute, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil };
+    streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil };
   S = Object.assign(freshState(), keep);
-  sfx.critic(); dirty = true; buildStallRows(); buildBg();
+  resetRuntime();
+  sfx.critic(); dirty = true; buildStallRows(); buildBg(); save();
   showModal('Welcome to District ' + S.district, '<p>Your Street Fame is now <b>' + S.fame + '</b>.</p><div class="amt">+' + Math.round(S.fame * FAME_BONUS * 100) + '% income</div><p>Bigger crowds, same rain. Build it back up — faster this time.</p>');
 }
 
@@ -286,28 +447,34 @@ function step(dt) {
     st.prog += dt / ct;
     if (st.prog >= 1) {
       let cycles = st.cook ? Math.floor(st.prog) : 1;
-      st.prog = st.cook ? st.prog - cycles : 0;
-      if (!st.cook) st.run = false;
+      if (st.cook) st.prog -= cycles;
+      else { // without a cook a stall stops after the order; taps beyond one cycle carry over
+        const extra = Math.min(0.99, Math.max(0, (st.tapCarry || 0) - 1));
+        st.tapCarry = extra; st.prog = extra; if (extra <= 0) { st.run = false; st.prog = 0; }
+      }
       const v = cycleRev(i, gm) * cycles;
       earn(v); S.stats.cycles += cycles;
-      const fx = stallFx[i]; fx.acc += v;
-      if (perfNow() - fx.lastFloat > 350) { floatText('+' + yen(fx.acc), fx.cx, fx.top, STALLS[i].color); fx.acc = 0; fx.lastFloat = perfNow(); }
-      fx.steam = 1;
-      if (ct > 0.3 && !st.cook) sfx.cash();
+      served(i, v);
     }
   });
   S.stats.playSec += dt;
-  if (!critic.active && perfNow() > critic.next && S.stats.cycles > 0) spawnCritic();
+  if (combo.n > 0 && perfNow() - combo.last > 1200) combo.n = Math.max(0, combo.n - dt * 12);
+  const paused = !TRAILER && !document.getElementById('modal').classList.contains('hidden');
+  if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
+  else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
+  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER) spawnCritic();
 }
 
 function offlineCatchUp() {
   const away = (Date.now() - S.lastSave) / 1000;
-  if (away < 60) return;
+  if (away < 1) return;
   const capped = Math.min(away, offlineCapH() * 3600);
   const v = incomePerSec(true, fameMult()) * capped;
+  if (v > 0) earn(v);
+  save(); // marks this time as paid, so a crash before the next autosave can't pay it twice
+  if (away < 60) return;
   S.stalls.forEach(st => { if (!st.cook) { st.run = false; st.prog = 0; } });
   if (v <= 0) return;
-  earn(v);
   showModal('Welcome back!', '<p>Your cooks kept the street running for ' + fmtTime(capped) +
     (away > capped ? ' (cap ' + offlineCapH() + 'h)' : '') + '.</p><div class="amt">+' + yen(v) + '</div>' +
     (offlineCapH() < 24 ? '<p><small>Buy Night Shift upgrades to earn for longer while away.</small></p>' : ''), 'Collect');
@@ -317,44 +484,63 @@ function offlineCatchUp() {
 const cv = document.getElementById('street'), ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1;
 const area = { x: 0, y: 0, w: 0, h: 0 };
-let bgCanvas = null, rain = [], walkers = [], floats = [];
-const stallFx = STALLS.map(() => ({ pulse: 0, steam: 0, acc: 0, lastFloat: 0, cx: 0, top: 0, box: null }));
+let bgCanvas = null, rain = [], floats = [], coins = [], parts = [], groundY = 0;
+const stallFx = STALLS.map(() => ({ pulse: 0, ring: 0, open: 0, steam: 0, acc: 0, lastFloat: 0, lastCash: 0, cx: 0, top: 0, box: null, spawn: 1 }));
+const queues = STALLS.map(() => []);
 const panelEl = document.getElementById('panel'), goalEl = document.getElementById('goal');
 
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
   W = window.innerWidth; H = window.innerHeight;
   if (TRAILER) { DPR = 1; W = TW; H = TH; }
+  W = Math.max(1, W); H = Math.max(1, H);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   const pr = panelEl.getBoundingClientRect();
   if (TRAILER) { area.x = 0; area.y = 0; area.w = W; area.h = H; }
   else if (pr.top > 10) { area.x = 0; area.y = 0; area.w = W; area.h = pr.top; }
   else { area.x = 0; area.y = 0; area.w = W - pr.width; area.h = H; }
+  area.w = Math.max(1, area.w); area.h = Math.max(1, area.h);
+  measureUi();
   buildBg();
-  rain = Array.from({ length: Math.round(area.w * area.h / 4000) }, () => ({ x: Math.random() * area.w, y: Math.random() * area.h, v: 500 + Math.random() * 400 }));
+  rain = Array.from({ length: Math.round(area.w * area.h / 3500) }, () => ({ x: Math.random() * area.w, y: Math.random() * area.h, v: 550 + Math.random() * 400 }));
 }
 
 function rng(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
 const BG_SIGNS = ['夜市', 'ネオン', '屋台', '電気', '未来', '満腹', '湯気', '雨', '提灯', '食堂', '24時'];
+const DISTRICT_TINT = ['#000000', '#3a0050', '#00304a', '#4a2000', '#003a20'];
 function buildBg() {
   bgCanvas = document.createElement('canvas');
   bgCanvas.width = cv.width; bgCanvas.height = cv.height;
   const b = bgCanvas.getContext('2d'); b.scale(DPR, DPR);
   const { w, h } = area;
+  const im = ART.bg;
+  if (im) {
+    // cover, anchored to the bottom so the sidewalk stays in view
+    const sc = Math.max(w / im.width, h / im.height);
+    const dw = im.width * sc, dh = im.height * sc, dx = (w - dw) / 2, dy = h - dh;
+    b.filter = 'brightness(1.18) saturate(1.12)';
+    b.drawImage(im, dx, dy, dw, dh); b.filter = 'none';
+    groundY = dy + dh * 0.76;
+    if (S.district > 1) { b.globalCompositeOperation = 'soft-light'; b.fillStyle = DISTRICT_TINT[(S.district - 1) % DISTRICT_TINT.length]; b.fillRect(0, 0, w, h); b.globalCompositeOperation = 'source-over'; }
+    // gentle darkening at the very top so the money stays readable
+    const tg = b.createLinearGradient(0, 0, 0, h * 0.25); tg.addColorStop(0, 'rgba(5,2,15,0.55)'); tg.addColorStop(1, 'rgba(5,2,15,0)');
+    b.fillStyle = tg; b.fillRect(0, 0, w, h * 0.25);
+    return;
+  }
+  // fallback: drawn skyline
   const sky = b.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, '#05020c'); sky.addColorStop(0.55, '#1a0830'); sky.addColorStop(1, '#2b0a35');
+  sky.addColorStop(0, '#0d0620'); sky.addColorStop(0.55, '#2a1050'); sky.addColorStop(1, '#3b1448');
   b.fillStyle = sky; b.fillRect(0, 0, w, h);
   const r = rng(7 + S.district);
-  // far skyline
   for (let layer = 0; layer < 2; layer++) {
     let x = -10;
     while (x < w) {
       const bw = 30 + r() * 70, bh = h * (0.25 + r() * 0.35) * (layer ? 0.8 : 1);
       const top = h * 0.58 - bh;
-      b.fillStyle = layer ? '#120722' : '#0b0418'; b.fillRect(x, top, bw, bh + h);
+      b.fillStyle = layer ? '#1c0d33' : '#140826'; b.fillRect(x, top, bw, bh + h);
       for (let wy = top + 6; wy < h * 0.56; wy += 9) for (let wx = x + 4; wx < x + bw - 4; wx += 8)
-        if (r() < 0.22) { b.fillStyle = r() < 0.5 ? 'rgba(255,180,90,0.5)' : 'rgba(120,220,255,0.35)'; b.fillRect(wx, wy, 3, 4); }
-      if (r() < 0.45 && layer) { // vertical neon sign
+        if (r() < 0.22) { b.fillStyle = r() < 0.5 ? 'rgba(255,180,90,0.55)' : 'rgba(120,220,255,0.4)'; b.fillRect(wx, wy, 3, 4); }
+      if (r() < 0.45 && layer) {
         const txt = BG_SIGNS[Math.floor(r() * BG_SIGNS.length)], col = ['#ff3fa4', '#2ff3ff', '#ffd35a', '#9b5cff'][Math.floor(r() * 4)];
         const fs = Math.max(10, Math.min(18, bw / 3)), sx = x + bw / 2, sy = top + 14;
         b.save(); b.shadowColor = col; b.shadowBlur = 12; b.fillStyle = col; b.font = '800 ' + fs + 'px sans-serif'; b.textAlign = 'center';
@@ -363,166 +549,283 @@ function buildBg() {
       x += bw + 2;
     }
   }
-  // wet street
   const g = b.createLinearGradient(0, h * 0.58, 0, h);
-  g.addColorStop(0, '#1a0b28'); g.addColorStop(1, '#0a0512');
+  g.addColorStop(0, '#2a1440'); g.addColorStop(1, '#120820');
   b.fillStyle = g; b.fillRect(0, h * 0.58, w, h);
-  b.strokeStyle = 'rgba(255,63,164,0.15)'; b.lineWidth = 1;
-  for (let y = h * 0.6; y < h; y += 14) { b.beginPath(); b.moveTo(0, y); b.lineTo(w, y); b.stroke(); }
+  groundY = h * 0.58;
 }
 
-function slotRect(i) {
+// DOM positions the canvas needs, read once per resize (not every frame)
+const UI = { portrait: false, goalTop: 0, money: { x: 0, y: 0 } };
+function measureUi() {
+  UI.portrait = !TRAILER && area.w === W && panelEl.getBoundingClientRect().top > 10;
+  UI.goalTop = goalEl.getBoundingClientRect().top;
+  const m = document.getElementById('money').getBoundingClientRect(); UI.money = { x: m.left + m.width / 2, y: m.top + m.height / 2 };
+}
+function slotTarget(i) {
+  // only owned stalls + the next lot are on the street; they get bigger when there are few
   const { x, y, w, h } = area;
-  if (TRAILER && h > w) {
-    const row = Math.floor(i / 2), col = i % 2, sc = 1 - row * 0.13;
-    const sw = w / 3.5 * sc, sh = sw * 1.25, base = y + h * 0.96 - row * h * 0.205;
-    const off = (sw * 0.62 + w * 0.06 * sc) * (col ? 1 : -1), sx = x + w / 2 + off - sw / 2; // rows converge up the street
-    return { x: sx, y: base - sh, w: sw, h: sh };
+  const portrait = UI.portrait;
+  let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, UI.goalTop - 34);
+  const top = y + (portrait ? 60 : 90);
+  const usable = Math.max(80, bottom - top);
+  const lot = nextLot();
+  let v = 0; S.stalls.forEach((st, k) => { if (st.n > 0 || k === lot) v = Math.max(v, k + 1); });
+  v = Math.max(1, v);
+  const frontN = Math.min(v, 4), backN = Math.max(0, v - 4);
+  const front = i < 4;
+  const cols = Math.max(frontN, 2.2);
+  const fw = Math.min(w / (cols + 0.6), usable * (backN ? 0.55 : 0.75));
+  const sw = front ? fw : fw * 0.72, sh = sw;
+  const n = front ? frontN : backN, col = front ? i : i - 4;
+  const gap = Math.max(0, Math.min(sw * 0.25, (w - n * sw) / (n + 1)));
+  const rowW = n * sw + (n - 1) * gap, sx = x + (w - rowW) / 2 + col * (sw + gap);
+  const backBase = Math.max(top + sh, Math.min(groundY + sw * 0.08, bottom - fw * 0.55));
+  const base = front ? bottom : backBase;
+  return { x: sx, y: base - sh, w: Math.max(1, sw), h: Math.max(1, sh) };
+}
+const smooth = STALLS.map(() => null);
+function slotRect(i) {
+  // ease towards the target so the street re-arranges smoothly when a lot opens
+  const t = slotTarget(i), c = smooth[i];
+  if (!c) { smooth[i] = { ...t }; return smooth[i]; }
+  for (const k of ['x', 'y', 'w', 'h']) c[k] += (t[k] - c[k]) * 0.12;
+  if (Math.abs(t.x - c.x) + Math.abs(t.w - c.w) < 0.5) Object.assign(c, t);
+  return c;
+}
+window.addEventListener('resize', () => smooth.fill(null));
+
+// customers
+let custSeq = 0;
+function newCustomer(i, slot, vip = false) {
+  const kind = vip ? 'cust_vip' : (Math.random() < 0.5 ? 'cust_a' : 'cust_b');
+  return { i, slot, vip, kind, flip: Math.random() < 0.5, a: 0, leaving: false, happy: false, t: 0, dx: 0, dy: 0, hop: 0, id: custSeq++,
+    tint: ['#ff3fa4', '#2ff3ff', '#ffd35a', '#9b5cff', '#5cff8a'][Math.floor(Math.random() * 5)] };
+}
+function leaveCustomer(c, happy) {
+  if (c.leaving) return;
+  c.leaving = true; c.happy = happy; c.t = 0; c.dir = Math.random() < 0.5 ? -1 : 1;
+}
+function served(i, v) {
+  const fx = stallFx[i], now = perfNow();
+  fx.acc += v; fx.steam = 1;
+  if (now - fx.lastFloat > 380 && fx.box) {
+    floatText('+' + yen(fx.acc), fx.cx, fx.top - 6, STALLS[i].color); fx.acc = 0; fx.lastFloat = now;
+    coinBurst(fx.cx, fx.box.y + fx.box.h * 0.45, 1 + Math.min(3, Math.floor(combo.n / 15)));
+    // the customer at the counter takes the food and leaves
+    const q = queues[i], c = q.find(x => !x.leaving && !x.vip && x.a > 0.6);
+    if (c) leaveCustomer(c, true);
   }
-  const portrait = area.w === W && panelEl.getBoundingClientRect().top > 10;
-  const front = i < 4, col = i % 4;
-  const gr = goalEl.getBoundingClientRect();
-  let top = y + (portrait ? 56 : 70), bottom = Math.min(y + h - 24, gr.top - 26);
-  const tall = h > w;
-  if (TRAILER) { top = y + h * (tall ? 0.44 : 0.16); bottom = y + h * (tall ? 0.93 : 0.92); }
-  const usable = bottom - top;
-  const scale = front ? 1 : 0.72;
-  const sw = Math.min(w / (TRAILER && tall ? 4.25 : 4.6), usable * 0.62) * scale;
-  const sh = sw * 1.25;
-  const base = front ? bottom : top + usable * 0.52;
-  const gap = (w - sw * 4) / 5;
-  const sx = x + gap + col * (sw + gap) + (front ? 0 : sw * 0.2);
-  return { x: sx, y: base - sh, w: sw, h: sh };
+  if (now - fx.lastCash > 160) { fx.lastCash = now; sfx.cash(); }
+}
+function updateCustomers(dt) {
+  STALLS.forEach((s, i) => {
+    const q = queues[i], st = S.stalls[i];
+    for (const c of q) {
+      if (c.leaving) { c.t += dt; c.dx += c.dir * dt * 90; c.dy += dt * 30; c.a = Math.max(0, 1 - c.t / 0.9); }
+      else c.a = Math.min(1, c.a + dt * 2.5);
+      c.hop = Math.max(0, c.hop - dt * 4);
+    }
+    for (let k = q.length - 1; k >= 0; k--) if (q[k].leaving && q[k].a <= 0) q.splice(k, 1);
+    if (st.n <= 0) return;
+    const fx = stallFx[i];
+    const want = st.run || st.cook ? 3 : 2;
+    const waiting = q.filter(c => !c.leaving && !c.vip);
+    fx.spawn -= dt;
+    if (waiting.length < want && fx.spawn <= 0) {
+      const used = new Set(q.filter(c => !c.leaving).map(c => c.slot));
+      const slot = [0, 1, 2].find(k => !used.has(k));
+      if (slot !== undefined) q.push(newCustomer(i, slot));
+      fx.spawn = 0.6 + Math.random() * 1.6;
+    }
+  });
+}
+const SLOT_X = [0, -0.3, 0.3, 0.42];
+function drawCustomer(c, r) {
+  const im = ART[c.kind];
+  const ch = r.h * (c.vip ? 0.56 : 0.5), cx = r.x + r.w * (0.5 + SLOT_X[c.slot] * 0.9) + c.dx, base = r.y + r.h * 1.04 + c.dy - c.hop * 10;
+  ctx.save(); ctx.globalAlpha = c.a;
+  // shadow on the wet street
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx, r.y + r.h * 1.04 + c.dy, ch * 0.22, ch * 0.05, 0, 0, 7); ctx.fill();
+  if (im) {
+    const cw = ch * im.width / im.height;
+    ctx.translate(cx, base); if (c.flip) ctx.scale(-1, 1);
+    if (c.vip) { ctx.fillStyle = 'rgba(255,211,90,0.22)'; ctx.beginPath(); ctx.ellipse(0, -ch * 0.5, cw * 0.62, ch * 0.56, 0, 0, 7); ctx.fill(); }
+    ctx.drawImage(im, -cw / 2, -ch, cw, ch);
+  } else {
+    // fallback silhouette with umbrella
+    const s = ch / 60;
+    ctx.translate(cx, base);
+    ctx.fillStyle = '#0b0614';
+    ctx.beginPath(); ctx.arc(0, -46 * s, 7 * s, 0, 7); ctx.fill();
+    ctx.fillRect(-8 * s, -40 * s, 16 * s, 28 * s); ctx.fillRect(-7 * s, -12 * s, 5 * s, 12 * s); ctx.fillRect(2 * s, -12 * s, 5 * s, 12 * s);
+    const col = c.vip ? '#ffd35a' : c.tint;
+    ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = c.vip ? 20 : 8; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(-4 * s, -52 * s, 18 * s, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  }
+  ctx.restore();
+  if (c.leaving && c.happy && c.a > 0.2) { // food in hand
+    ctx.save(); ctx.globalAlpha = c.a; const ic = ART['icon_' + artId(STALLS[c.i])], isz = ch * 0.34;
+    if (ic) ctx.drawImage(ic, cx - isz / 2, base - ch * 1.05 - isz / 2, isz, isz);
+    else { ctx.font = Math.round(ch * 0.22) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(STALLS[c.i].icon, cx, base - ch * 1.02); }
+    ctx.restore();
+  }
 }
 
 function drawStall(i, t) {
   const s = STALLS[i], st = S.stalls[i], fx = stallFx[i], r = slotRect(i);
-  fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y - r.h * 0.08;
-  const open = st.n > 0;
+  fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y;
+  const pulse = fx.pulse; fx.pulse = Math.max(0, fx.pulse - 0.06);
+  const pop = fx.open; fx.open = Math.max(0, fx.open - 0.02);
+  const sc = 1 + pulse * 0.035 + Math.sin(pop * Math.PI) * 0.12;
+  const name = 'stall_' + artId(s), im = ART[name];
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(fx.cx, r.y + r.h * 0.97, r.w * 0.45, r.h * 0.05, 0, 0, 7); ctx.fill();
   ctx.save();
-  const pulse = fx.pulse; fx.pulse = Math.max(0, fx.pulse - 0.08);
-  const sc = 1 + pulse * 0.04;
-  ctx.translate(r.x + r.w / 2, r.y + r.h); ctx.scale(sc, sc); ctx.translate(-r.w / 2, -r.h);
-  const w = r.w, h = r.h;
-  // reflection
-  if (open) { ctx.fillStyle = s.color + '22'; ctx.fillRect(w * 0.05, h, w * 0.9, h * 0.18); }
-  // cart body
-  ctx.fillStyle = open ? '#2a1620' : '#151019';
-  ctx.fillRect(w * 0.06, h * 0.55, w * 0.88, h * 0.4);
-  ctx.strokeStyle = open ? s.color : '#3a3044'; ctx.lineWidth = 2;
-  if (open) { ctx.shadowColor = s.color; ctx.shadowBlur = 10; }
-  ctx.strokeRect(w * 0.06, h * 0.55, w * 0.88, h * 0.4); ctx.shadowBlur = 0;
-  // counter
-  ctx.fillStyle = open ? '#4a2c22' : '#221a26'; ctx.fillRect(0, h * 0.53, w, h * 0.05);
-  // posts
-  ctx.fillStyle = open ? '#3b2418' : '#1d1722'; ctx.fillRect(w * 0.08, h * 0.2, w * 0.04, h * 0.35); ctx.fillRect(w * 0.88, h * 0.2, w * 0.04, h * 0.35);
-  // wheels
-  ctx.fillStyle = '#0d0a10'; ctx.strokeStyle = open ? '#6a4a3a' : '#2d2533';
-  [0.22, 0.78].forEach(px => { ctx.beginPath(); ctx.arc(w * px, h * 0.95, w * 0.08, 0, 7); ctx.fill(); ctx.stroke(); });
-  if (open) {
-    // noren curtain
-    const nN = 4;
-    for (let k = 0; k < nN; k++) {
-      const nx = w * 0.12 + k * (w * 0.76 / nN);
-      ctx.fillStyle = k % 2 ? s.color + 'cc' : s.color + '99';
-      ctx.fillRect(nx + 1, h * 0.24, w * 0.76 / nN - 2, h * 0.16 + Math.sin(t * 2 + k) * 1.5);
+  ctx.translate(fx.cx, r.y + r.h); ctx.scale(sc, sc);
+  const tier = st.n >= 300 ? 3 : st.n >= 100 ? 2 : st.n >= 25 ? 1 : 0;
+  if (im) {
+    const ih = r.h, iw = ih * im.width / im.height;
+    const gl = GLOW[name];
+    if (gl) { // neon halo, stronger as the stall grows
+      ctx.globalAlpha = 0.35 + tier * 0.15 + (st.run ? 0.1 : 0) + Math.sin(t * 3 + i) * 0.05;
+      const k = ih / im.height / gl.sc;
+      ctx.drawImage(gl.c, -iw / 2 - gl.pad * k, -ih - gl.pad * k, gl.c.width * k, gl.c.height * k);
+      ctx.globalAlpha = 1;
     }
-    // inside glow + cook
-    ctx.fillStyle = 'rgba(255,190,120,0.18)'; ctx.fillRect(w * 0.12, h * 0.4, w * 0.76, h * 0.13);
-    if (st.cook) {
-      ctx.fillStyle = '#120a14'; ctx.beginPath(); ctx.arc(w * 0.5, h * 0.45, w * 0.06, 0, 7); ctx.fill();
-      ctx.fillRect(w * 0.43, h * 0.47, w * 0.14, h * 0.07);
-      ctx.fillStyle = '#fff'; ctx.fillRect(w * 0.44, h * 0.405, w * 0.12, h * 0.02); // headband
-    }
-  }
-  // roof
-  ctx.beginPath(); ctx.moveTo(-w * 0.04, h * 0.24); ctx.lineTo(w * 1.04, h * 0.24); ctx.lineTo(w * 0.9, h * 0.12); ctx.lineTo(w * 0.1, h * 0.12); ctx.closePath();
-  ctx.fillStyle = open ? '#1c0f24' : '#120d16'; ctx.fill();
-  ctx.strokeStyle = open ? s.color : '#2d2533'; ctx.lineWidth = 2; if (open) { ctx.shadowColor = s.color; ctx.shadowBlur = 14; } ctx.stroke(); ctx.shadowBlur = 0;
-  // sign
-  const flick = open ? (Math.sin(t * 13 + i * 3) > 0.97 ? 0.4 : 1) : 0.25;
-  ctx.globalAlpha = flick;
-  ctx.fillStyle = '#0a0610'; ctx.fillRect(w * 0.15, -h * 0.02, w * 0.7, h * 0.13);
-  ctx.strokeStyle = open ? s.color : '#3a3044'; ctx.strokeRect(w * 0.15, -h * 0.02, w * 0.7, h * 0.13);
-  ctx.font = '900 ' + Math.round(h * 0.085) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = open ? '#fff' : '#5a4f66'; if (open) { ctx.shadowColor = s.color; ctx.shadowBlur = 16; }
-  ctx.fillText(s.sign, w * 0.5, h * 0.045); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-  // lantern
-  if (open) {
-    const sw2 = Math.sin(t * 1.6 + i) * 2;
-    ctx.fillStyle = '#ff3b3b'; ctx.shadowColor = '#ff5050'; ctx.shadowBlur = 16;
-    ctx.beginPath(); ctx.ellipse(w * 0.96 + sw2, h * 0.34, w * 0.05, h * 0.06, 0, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
-    // steam
-    if (fx.steam > 0 || st.run) {
-      ctx.strokeStyle = 'rgba(255,255,255,' + (0.15 + fx.steam * 0.35) + ')'; ctx.lineWidth = 2;
-      for (let k = 0; k < 3; k++) {
-        const bx = w * (0.35 + k * 0.15), ph = t * 3 + k * 2;
-        ctx.beginPath(); ctx.moveTo(bx, h * 0.24);
-        ctx.bezierCurveTo(bx + Math.sin(ph) * 6, h * 0.17, bx - Math.sin(ph) * 6, h * 0.12, bx + Math.sin(ph + 1) * 4, h * 0.06); ctx.stroke();
-      }
-      fx.steam = Math.max(0, fx.steam - 0.03);
-    }
-    // progress on the counter
-    if (st.run) {
-      const ct = cycleTime(i);
-      const p = ct < 0.15 ? 1 : st.prog;
-      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(w * 0.1, h * 0.6, w * 0.8, h * 0.04);
-      ctx.fillStyle = s.color; ctx.fillRect(w * 0.1, h * 0.6, w * 0.8 * p, h * 0.04);
-    } else if (!st.cook) {
-      // "tap me" hint
-      const a = 0.5 + Math.sin(t * 6) * 0.5;
-      ctx.fillStyle = 'rgba(255,211,90,' + a + ')'; ctx.font = '900 ' + Math.round(h * 0.08) + 'px sans-serif';
-      ctx.fillText('TAP!', w * 0.5, h * 0.74);
-    }
-    ctx.fillStyle = '#fff'; ctx.font = '800 ' + Math.round(h * 0.07) + 'px sans-serif';
-    ctx.fillText('x' + st.n, w * 0.5, h * 0.86);
+    // wet-street reflection (front row)
+    if (i < 4) { ctx.save(); ctx.scale(1, -0.35); ctx.globalAlpha = 0.16; ctx.drawImage(im, -iw / 2, -ih * 0.1, iw, ih); ctx.restore(); }
+    ctx.drawImage(im, -iw / 2, -ih, iw, ih);
   } else {
-    ctx.fillStyle = '#5a4f66'; ctx.font = '800 ' + Math.round(h * 0.065) + 'px sans-serif';
-    ctx.fillText('FOR RENT', w * 0.5, h * 0.68);
-    ctx.fillText(yen(STALLS[i].base), w * 0.5, h * 0.8);
+    drawCartShape(s, t, i, r.w, r.h);
   }
   ctx.restore();
-}
-
-function drawWalkers(dt, t) {
-  const want = Math.min(14, 2 + Math.floor(Math.log10(1 + incomePerSec(false)) * 2));
-  if (walkers.length < want && Math.random() < dt * 0.8) {
-    const dir = Math.random() < 0.5 ? 1 : -1;
-    walkers.push({ x: dir > 0 ? area.x - 20 : area.x + area.w + 20, dir, v: 25 + Math.random() * 30, umb: Math.random() < 0.6,
-      col: ['#ff3fa4', '#2ff3ff', '#ffd35a', '#9b5cff', '#5cff8a'][Math.floor(Math.random() * 5)], s: 0.8 + Math.random() * 0.4 });
+  // steam from the counter while cooking
+  if (st.run || fx.steam > 0) {
+    fx.steamAcc = (fx.steamAcc || 0) + DT_NOW * 12;
+    if (fx.steamAcc >= 1 && parts.length < 160) { fx.steamAcc = 0; parts.push({ x: fx.cx + (Math.random() - 0.5) * r.w * 0.3, y: r.y + r.h * 0.42, vx: (Math.random() - 0.5) * 10, vy: -25 - Math.random() * 20, a: 0.35, r: r.w * 0.03, steam: true }); }
+    fx.steam = Math.max(0, fx.steam - 0.02);
   }
-  const fr = slotRect(0), by = fr.y + fr.h + 14;
-  walkers = walkers.filter(p => p.x > area.x - 40 && p.x < area.x + area.w + 40);
-  for (const p of walkers) {
-    p.x += p.dir * p.v * dt;
-    const s = p.s * Math.max(0.7, fr.h / 160), bob = Math.abs(Math.sin(t * 6 + p.x * 0.05)) * 2;
-    ctx.fillStyle = '#05030a';
-    ctx.beginPath(); ctx.arc(p.x, by - 30 * s - bob, 5 * s, 0, 7); ctx.fill();
-    ctx.fillRect(p.x - 5 * s, by - 25 * s - bob, 10 * s, 18 * s);
-    ctx.fillRect(p.x - 4 * s, by - 8 * s, 3 * s, 8 * s); ctx.fillRect(p.x + 1 * s, by - 8 * s, 3 * s, 8 * s);
-    if (p.umb) {
-      ctx.strokeStyle = p.col; ctx.shadowColor = p.col; ctx.shadowBlur = 8; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(p.x, by - 38 * s - bob, 13 * s, Math.PI, 0); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(p.x, by - 38 * s - bob); ctx.lineTo(p.x, by - 22 * s - bob); ctx.stroke(); ctx.shadowBlur = 0;
-    }
-  }
-}
-
-function drawCritic(dt, t) {
-  if (!critic.active) return;
-  critic.t += dt; critic.x += 55 * dt;
-  const y = critic.y + Math.sin(t * 2) * 8;
-  if (critic.x > area.x + area.w + 30) { critic.active = false; critic.next = perfNow() + 40e3 + Math.random() * 40e3; return; }
-  const r = Math.max(16, area.h * 0.035);
-  ctx.save(); ctx.shadowColor = '#ffd35a'; ctx.shadowBlur = 30 + Math.sin(t * 8) * 10;
-  ctx.fillStyle = '#ffcf4a'; ctx.beginPath(); ctx.ellipse(critic.x, y, r * 0.8, r, 0, 0, 7); ctx.fill();
-  ctx.shadowBlur = 0; ctx.fillStyle = '#7a3a00'; ctx.fillRect(critic.x - r * 0.5, y - r - 3, r, 4); ctx.fillRect(critic.x - r * 0.5, y + r - 1, r, 4);
-  ctx.fillStyle = '#7a3a00'; ctx.font = '900 ' + Math.round(r) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('★', critic.x, y + 1);
+  // floating neon sign
+  const fs = Math.max(12, Math.round(r.w * 0.11));
+  const sg = signSprite(i, fs), sy = r.y - fs * 0.2 + Math.sin(t * 1.5 + i) * 2;
+  ctx.globalAlpha = Math.sin(t * 13 + i * 3) > 0.985 ? 0.45 : 1;
+  ctx.drawImage(sg.c, fx.cx - sg.w / 2, sy - sg.h / 2, sg.w, sg.h); ctx.globalAlpha = 1;
+  // count badge + progress
+  const by = r.y + r.h + 6, bw = Math.max(64, r.w * 0.55);
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const p = st.run ? (cycleTime(i) < 0.15 ? 1 : Math.min(1, st.prog)) : 0;
+  ctx.fillStyle = 'rgba(8,4,16,0.8)'; roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.fill();
+  ctx.save(); roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.clip();
+  ctx.fillStyle = s.color; ctx.globalAlpha = 0.85; ctx.fillRect(fx.cx - bw / 2, by, bw * p, 18); ctx.restore();
+  ctx.font = '800 12px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText((st.cook ? 'AUTO · ' : '') + 'x' + st.n, fx.cx, by + 9.5);
   ctx.restore();
-  critic.drawY = y; critic.r = r;
 }
+const SIGNS = {};
+function signSprite(i, fs) { // neon sign plate drawn once per size (shadowBlur every frame is slow on phones)
+  const key = i + ':' + fs + ':' + DPR; if (SIGNS[key]) return SIGNS[key];
+  const s = STALLS[i], c = document.createElement('canvas'), g = c.getContext('2d');
+  const font = '900 ' + fs + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; g.font = font;
+  const tw = g.measureText(s.sign).width + fs * 0.9, th = fs * 1.44, pad = 16;
+  const w = tw + pad * 2, h = th + pad * 2; c.width = Math.ceil(w * DPR); c.height = Math.ceil(h * DPR); g.scale(DPR, DPR);
+  g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const rr = (x, y, ww, hh, rad) => { g.beginPath(); g.moveTo(x + rad, y); g.arcTo(x + ww, y, x + ww, y + hh, rad); g.arcTo(x + ww, y + hh, x, y + hh, rad); g.arcTo(x, y + hh, x, y, rad); g.arcTo(x, y, x + ww, y, rad); g.closePath(); };
+  g.fillStyle = 'rgba(10,5,20,0.82)'; rr(pad, pad, tw, th, fs * 0.3); g.fill();
+  g.strokeStyle = s.color; g.lineWidth = 2; g.shadowColor = s.color; g.shadowBlur = 14; g.stroke(); g.shadowBlur = 0;
+  g.fillStyle = '#fff'; g.fillText(s.sign, w / 2, h / 2 + 1);
+  return (SIGNS[key] = { c, w, h });
+}
+function drawTapHint(i, t) { // drawn after the customers so nobody stands in front of it
+  const st = S.stalls[i], fx = stallFx[i], r = fx.box; if (!r) return;
+  if (!st.run && !st.cook) {
+    const a = 0.6 + Math.sin(t * 6) * 0.4, fs = Math.round(r.w * 0.1), y = r.y + r.h * 0.3;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
+    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,20,0,' + a * 0.8 + ')'; ctx.strokeText('TAP!', fx.cx, y);
+    ctx.fillStyle = 'rgba(255,225,120,' + a + ')'; ctx.fillText('TAP!', fx.cx, y); ctx.restore();
+  }
+  if (fx.ring > 0) {
+    ctx.strokeStyle = 'rgba(255,225,120,' + fx.ring + ')'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(fx.cx, r.y + r.h * 0.6, (1 - fx.ring) * r.w * 0.5 + 8, 0, 7); ctx.stroke(); fx.ring = Math.max(0, fx.ring - 0.06);
+  }
+}
+function drawCartShape(s, t, i, w, h) {
+  // fallback cart when the art is missing (origin = bottom centre)
+  ctx.translate(-w / 2, -h);
+  ctx.fillStyle = '#3a2030'; ctx.fillRect(w * 0.06, h * 0.55, w * 0.88, h * 0.38);
+  ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.shadowColor = s.color; ctx.shadowBlur = 10; ctx.strokeRect(w * 0.06, h * 0.55, w * 0.88, h * 0.38); ctx.shadowBlur = 0;
+  ctx.fillStyle = '#5a3426'; ctx.fillRect(0, h * 0.53, w, h * 0.05);
+  ctx.fillStyle = '#4b2e1e'; ctx.fillRect(w * 0.08, h * 0.2, w * 0.04, h * 0.35); ctx.fillRect(w * 0.88, h * 0.2, w * 0.04, h * 0.35);
+  ctx.fillStyle = '#140c18'; ctx.strokeStyle = '#7a5442';
+  [0.22, 0.78].forEach(px => { ctx.beginPath(); ctx.arc(w * px, h * 0.93, w * 0.08, 0, 7); ctx.fill(); ctx.stroke(); });
+  for (let k = 0; k < 4; k++) { const nx = w * 0.12 + k * (w * 0.19); ctx.fillStyle = k % 2 ? s.color + 'cc' : s.color + '99'; ctx.fillRect(nx + 1, h * 0.24, w * 0.19 - 2, h * 0.16 + Math.sin(t * 2 + k) * 1.5); }
+  ctx.fillStyle = 'rgba(255,200,130,0.3)'; ctx.fillRect(w * 0.12, h * 0.4, w * 0.76, h * 0.13);
+  ctx.beginPath(); ctx.moveTo(-w * 0.04, h * 0.24); ctx.lineTo(w * 1.04, h * 0.24); ctx.lineTo(w * 0.9, h * 0.12); ctx.lineTo(w * 0.1, h * 0.12); ctx.closePath();
+  ctx.fillStyle = '#2a1636'; ctx.fill(); ctx.strokeStyle = s.color; ctx.shadowColor = s.color; ctx.shadowBlur = 14; ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff3d6'; ctx.shadowColor = '#ffd08a'; ctx.shadowBlur = 14; ctx.beginPath(); ctx.ellipse(w * 0.96 + Math.sin(t * 1.6 + i) * 2, h * 0.34, w * 0.05, h * 0.06, 0, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+}
+function drawLot(i, t) {
+  // the next empty lot: dashed outline, price, glows when affordable
+  const s = STALLS[i], r = slotRect(i), fx = stallFx[i];
+  fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y;
+  const c = costFor(i, 1), ok = S.money >= c, a = ok ? 0.75 + Math.sin(t * 5) * 0.25 : 0.55;
+  const bx = r.x + r.w * 0.08, bw = r.w * 0.84, byy = r.y + r.h * 0.3, bh = r.h * 0.66;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,5,22,0.55)'; roundRect(bx, byy, bw, bh, 14); ctx.fill();
+  ctx.setLineDash([8, 7]); ctx.lineWidth = 2.5; ctx.strokeStyle = ok ? 'rgba(120,255,170,' + a + ')' : 'rgba(200,190,230,0.5)';
+  ctx.stroke(); ctx.setLineDash([]);
+  if (ok) { ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(92,255,138,' + a * 0.18 + ')'; ctx.stroke(); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const ic = ART['icon_' + artId(s)], isz = r.w * 0.34;
+  ctx.globalAlpha = ok ? 1 : 0.7;
+  if (ic) ctx.drawImage(ic, fx.cx - isz / 2, byy + bh * 0.3 - isz / 2, isz, isz); else { ctx.font = Math.round(r.w * 0.2) + 'px sans-serif'; ctx.fillText(s.icon, fx.cx, byy + bh * 0.3); }
+  ctx.globalAlpha = 1;
+  ctx.font = '900 ' + Math.round(r.w * 0.085) + 'px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.fillText('OPEN ' + s.name.split(' ')[0].toUpperCase(), fx.cx, byy + bh * 0.58);
+  ctx.font = '800 ' + Math.round(r.w * 0.08) + 'px system-ui, sans-serif'; ctx.fillStyle = ok ? '#7dffb0' : '#cbbfe6';
+  ctx.fillText(yen(c), fx.cx, byy + bh * 0.76);
+  ctx.restore();
+}
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
-function floatText(txt, x, y, col) { floats.push({ txt, x, y, col, a: 1 }); if (floats.length > 40) floats.shift(); }
+// particles
+function floatText(txt, x, y, col, size = 1) { floats.push({ txt, x, y, col, a: 1, size }); if (floats.length > 40) floats.shift(); }
+const moneyEl = document.getElementById('money');
+function coinBurst(x, y, n) {
+  if (TRAILER && !moneyEl) return;
+  for (let k = 0; k < n; k++) coins.push({ x, y, sx: x, sy: y, t: -k * 0.05, vx: (Math.random() - 0.5) * 160, vy: -120 - Math.random() * 120 });
+  if (coins.length > 80) coins.splice(0, coins.length - 80);
+}
+function sparks(x, y, col, n) { for (let k = 0; k < n; k++) { const a = Math.random() * 7, v = 80 + Math.random() * 120; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, a: 1, r: 2.5, col }); } }
+function moneyTarget() {
+  if (TRAILER) return { x: Math.min(W, H) / 13 * 2, y: Math.min(W, H) / 13 };
+  return UI.money;
+}
+let bump = 0;
+function drawCoins(dt) {
+  if (!coins.length) return;
+  const tg = moneyTarget();
+  for (const c of coins) {
+    c.t += dt;
+    if (c.t < 0) continue;
+    if (c.t < 0.35) { c.x += c.vx * dt; c.y += c.vy * dt; c.vy += 500 * dt; c.fx = c.x; c.fy = c.y; }
+    else { const k = Math.min(1, (c.t - 0.35) / 0.45), e = k * k; c.x = c.fx + (tg.x - c.fx) * e; c.y = c.fy + (tg.y - c.fy) * e; if (k >= 1) { c.done = true; bump = 1; } }
+    const r = 7, sq = Math.abs(Math.cos(c.t * 10));
+    ctx.fillStyle = '#ffcf3a'; ctx.strokeStyle = '#a86a00'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(c.x, c.y, r * (0.3 + 0.7 * sq), r, 0, 0, 7); ctx.fill(); ctx.stroke();
+  }
+  coins = coins.filter(c => !c.done);
+}
+function drawParts(dt) {
+  for (const p of parts) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.steam) { p.a -= dt * 0.25; p.r += dt * 8; ctx.fillStyle = '#fff'; ctx.globalAlpha = Math.max(0, p.a) * 0.5; }
+    else { p.vy += 300 * dt; p.a -= dt * 2; ctx.fillStyle = p.col; ctx.globalAlpha = Math.max(0, p.a); }
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  parts = parts.filter(p => p.a > 0);
+  if (parts.length > 300) parts.splice(0, parts.length - 300);
+}
 
 function render(dt, t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -530,30 +833,58 @@ function render(dt, t) {
   if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
-  // back row then front row
-  for (const i of (TRAILER && area.h > area.w ? [6, 7, 4, 5, 2, 3, 0, 1] : [4, 5, 6, 7, 0, 1, 2, 3])) drawStall(i, t);
-  drawWalkers(dt, t);
-  drawCritic(dt, t);
+  updateCustomers(dt);
+  const lot = nextLot();
+  // back row then front row; each stall with its customers
+  for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) {
+    if (S.stalls[i].n > 0) {
+      drawStall(i, t);
+      const r = stallFx[i].box;
+      for (const c of queues[i]) if (!c.vip) drawCustomer(c, r);
+      for (const c of queues[i]) if (c.vip) drawCustomer(c, r);
+      drawTapHint(i, t);
+      if (critic.active && critic.stall === i) drawVipBadge(i, t);
+    } else if (i === lot) drawLot(i, t);
+    else stallFx[i].box = null;
+  }
+  drawParts(dt);
   // rain
-  ctx.strokeStyle = 'rgba(170,200,255,0.25)'; ctx.lineWidth = 1; ctx.beginPath();
+  ctx.strokeStyle = 'rgba(190,210,255,0.28)'; ctx.lineWidth = 1; ctx.beginPath();
   for (const d of rain) {
     d.y += d.v * dt; d.x -= d.v * dt * 0.15;
     if (d.y > area.h) { d.y = -10; d.x = Math.random() * (area.w + 60); }
     ctx.moveTo(d.x, d.y); ctx.lineTo(d.x + 2, d.y - 12);
   }
   ctx.stroke();
+  drawCoins(dt);
   // floating income
-  ctx.textAlign = 'center'; ctx.font = '900 ' + (TRAILER ? Math.round(Math.max(16, Math.min(W, H) / 32)) : 16) + 'px sans-serif';
+  ctx.textAlign = 'center';
   for (const f of floats) {
-    f.y -= 30 * dt; f.a -= dt * 0.9;
-    ctx.globalAlpha = Math.max(0, f.a); ctx.fillStyle = f.col; ctx.shadowColor = f.col; ctx.shadowBlur = 8; ctx.fillText(f.txt, f.x, f.y);
+    f.y -= 34 * dt; f.a -= dt * 0.85;
+    const fs = Math.round((TRAILER ? Math.max(18, Math.min(W, H) / 30) : 17) * f.size);
+    ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
+    ctx.globalAlpha = Math.max(0, f.a); ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,4,20,0.8)'; ctx.strokeText(f.txt, f.x, f.y);
+    ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y);
   }
-  ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
-  // district label
-  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.font = '700 12px sans-serif'; ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, area.y + area.h - 8);
+  ctx.restore();
+}
+function drawVipBadge(i, t) {
+  const fx = stallFx[i], r = fx.box; if (!r) return;
+  const fs = Math.max(12, Math.round(r.w * 0.11)), rad = Math.max(16, r.w * 0.09);
+  const x = fx.cx, y = Math.max(area.y + rad + 22, r.y - fs * 1.1 - rad - 4);
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,10,0,0.85)'; ctx.beginPath(); ctx.arc(x, y, rad, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#ffd35a'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(x, y, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (critic.left / VIP_TIME)); ctx.stroke();
+  ctx.fillStyle = '#ffd35a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '900 ' + Math.round(rad * 0.9) + 'px system-ui, sans-serif'; ctx.fillText('★' + critic.need, x, y + 1);
+  ctx.font = '800 ' + Math.max(11, Math.round(rad * 0.55)) + 'px system-ui, sans-serif';
+  ctx.fillText('VIP · TAP!', x, y - rad - 10 + Math.sin(t * 8) * 2);
   ctx.restore();
 }
 
@@ -564,29 +895,25 @@ function drawTrailerHud() {
   ctx.fillText(yen(S.money), fs * 0.5, fs * 1.25);
   ctx.font = '700 ' + Math.round(fs * 0.42) + 'px system-ui, sans-serif'; ctx.fillStyle = '#2ff3ff'; ctx.shadowColor = '#2ff3ff'; ctx.shadowBlur = 8;
   ctx.fillText(yen(incomePerSec(false)) + ' / sec', fs * 0.55, fs * 1.85);
+  if (combo.n >= 2) { ctx.fillStyle = '#ffd35a'; ctx.shadowColor = '#ffb000'; ctx.fillText('COMBO x' + comboMult().toFixed(2), fs * 0.55, fs * 2.45); }
   ctx.shadowBlur = 0;
-  for (const fx of stallFx) if (fx.ring > 0 && fx.box) { // tap ripple instead of a cursor
-    const r = (1 - fx.ring) * fx.box.w * 0.6 + 10;
-    ctx.strokeStyle = 'rgba(255,211,90,' + fx.ring + ')'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.arc(fx.cx, fx.box.y + fx.box.h * 0.6, r, 0, 7); ctx.stroke(); fx.ring -= 0.04;
-  }
 }
 
 function runTrailer() {
   document.body.classList.add('trailer');
   const events = [];
   const at = (sec, fn) => (FRAMES ? events.push({ sec, fn }) : setTimeout(fn, sec * 1000));
-  const tap = i => { tapStall(i); stallFx[i].ring = 1; };
-  const open = (i, n) => { S.stalls[i].n = n; S.stalls[i].run = true; stallFx[i].pulse = 1; stallFx[i].ring = 1; sfx.buy(); };
+  const fxTap = i => { const fx = stallFx[i]; if (fx.box) tapStall(i, fx.cx, fx.box.y + fx.box.h * 0.6); };
+  const open = (i, n) => { S.stalls[i].n = n; S.stalls[i].run = true; stallFx[i].pulse = 1; stallFx[i].open = 1; };
   critic.next = Infinity; S.boostUntil = 0;
-  [0.3, 1.4, 2.5].forEach(t0 => at(t0, () => tap(0)));
-  at(3.2, () => { S.stalls[0].n = 12; tap(0); });
-  at(4.2, () => { open(1, 5); tap(1); tap(0); });
-  at(5.4, () => { open(2, 3); tap(2); tap(1); tap(0); });
-  at(6.6, () => { open(3, 2); tap(3); tap(2); tap(1); tap(0); });
-  at(8.0, () => { [0, 1, 2, 3].forEach(i => { S.stalls[i].cook = true; S.stalls[i].run = true; stallFx[i].ring = 1; }); S.stalls[0].n = 60; S.stalls[1].n = 30; S.stalls[2].n = 26; S.stalls[3].n = 12; sfx.claim(); });
-  at(9.6, () => { spawnCritic(); critic.x = area.w * 0.28; critic.y = area.y + area.h * (H > W ? 0.3 : 0.2); });
-  at(12.0, () => { catchCritic(); critic.rushUntil = perfNow() + 20e3; });
+  for (let k = 0; k < 16; k++) at(0.4 + k * 0.17, () => fxTap(0));
+  at(3.4, () => { S.stalls[0].n = 12; open(1, 5); });
+  for (let k = 0; k < 10; k++) at(3.7 + k * 0.16, () => { fxTap(k % 2); });
+  at(5.6, () => { open(2, 3); });
+  at(6.6, () => { open(3, 2); [0, 1, 2, 3].forEach(i => { S.stalls[i].cook = true; S.stalls[i].run = true; }); S.stalls[0].n = 60; S.stalls[1].n = 30; S.stalls[2].n = 26; S.stalls[3].n = 12; });
+  at(8.2, () => { critic.next = 0; S.stats.taps = 99; spawnCritic(); critic.stall = 1; });
+  for (let k = 0; k < 5; k++) at(9.6 + k * 0.25, () => { if (critic.active) fxTap(critic.stall); });
+  at(12.0, () => { critic.rushUntil = perfNow() + 20e3; });
   at(13.2, () => { open(4, 1); S.stalls[4].cook = true; });
   at(14.1, () => { open(5, 1); S.stalls[5].cook = true; });
   at(15.0, () => { open(6, 1); S.stalls[6].cook = true; });
@@ -615,14 +942,20 @@ function runTrailer() {
   }
 }
 
-cv.addEventListener('pointerdown', e => {
-  const x = e.clientX, y = e.clientY;
-  if (critic.active && Math.hypot(x - critic.x, y - critic.drawY) < critic.r * 1.8) { catchCritic(); return; }
+function hitStall(x, y) {
   for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) {
     const b = stallFx[i].box;
-    if (b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { tapStall(i); return; }
+    if (b && x >= b.x && x <= b.x + b.w && y >= b.y - b.h * 0.15 && y <= b.y + b.h * 1.1) return i;
   }
+  return -1;
+}
+cv.addEventListener('pointerdown', e => {
+  audioInit();
+  const x = e.clientX, y = e.clientY, i = hitStall(x, y);
+  if (i < 0) return;
+  if (S.stalls[i].n > 0) tapStall(i, x, y); else if (i === nextLot()) openLot(i);
 });
+cv.addEventListener('pointermove', e => { cv.style.cursor = hitStall(e.clientX, e.clientY) >= 0 ? 'pointer' : 'default'; });
 
 // ---------- DOM UI ----------
 const $ = id => document.getElementById(id);
@@ -631,13 +964,13 @@ const rows = [];
 function buildStallRows() {
   const box = $('tab-stalls'); box.innerHTML = ''; rows.length = 0;
   STALLS.forEach((s, i) => {
-    const el = document.createElement('div'); el.className = 'row'; el.tabIndex = 0;
-    el.innerHTML = '<div class="ic">' + s.icon + '<span class="n"></span></div>' +
-      '<div class="nm"><span>' + s.name + '</span><small class="ti"></small></div>' +
+    const el = document.createElement('div'); el.className = 'row'; el.tabIndex = 0; el.style.setProperty('--c', s.color);
+    el.innerHTML = '<div class="ic"><img alt="" src="assets/icon_' + artId(s) + '.webp" onerror="this.replaceWith(document.createTextNode(\'' + s.icon + '\'))"><span class="n"></span></div>' +
+      '<div class="nm"><span>' + s.name + ' <em>' + s.sub + '</em></span><small class="ti"></small></div>' +
       '<div class="acts"><button class="buy"></button><button class="cook"></button></div>' +
       '<div><div class="pg"><i></i><span class="pv"></span></div><div class="tag"></div></div>';
-    el.addEventListener('click', () => tapStall(i));
-    el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapStall(i); } });
+    el.addEventListener('click', () => { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); });
+    el.addEventListener('keydown', e => { if (e.target !== el) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); } });
     const buy = el.querySelector('.buy'), cook = el.querySelector('.cook');
     buy.addEventListener('click', e => { e.stopPropagation(); buyStall(i); });
     cook.addEventListener('click', e => { e.stopPropagation(); hireCook(i); });
@@ -666,7 +999,7 @@ function updateStallRows() {
       r.cook.classList.toggle('hidden', st.n === 0);
       setText(r.cook, 'Hire cook ' + yen(s.cook)); r.cook.classList.toggle('ok', S.money >= s.cook);
     }
-    r.bar.style.width = (st.run ? (ct < 0.15 ? 100 : st.prog * 100) : 0) + '%';
+    r.bar.style.width = (st.run ? (ct < 0.15 ? 100 : Math.min(1, st.prog) * 100) : 0) + '%';
     setText(r.pv, st.n ? yen(cycleRev(i, gm)) + (st.cook ? '  · auto' : st.run ? '' : '  · tap to cook') : 'Open for ' + yen(s.base));
     const nx = nextSpeedAt(i);
     setText(r.tag, st.n && nx ? 'Speed x2 at ' + nx + ' (' + st.n + '/' + nx + ')' : '');
@@ -701,15 +1034,21 @@ function buildDistrict() {
     '<p>Earned on this street: <b>' + yen(S.runEarned) + '</b></p>' +
     '<p>Move to a bigger district to turn your earnings into Fame. Stalls, cooks and Neon Signs reset; Fame stays.</p>' +
     '<p>Fame you would gain now: <b class="big" id="fameNow">' + g + '</b></p>' +
-    '<p><small>First Fame at ' + yen(FAME_BASE) + ' earned on one street.</small></p>' +
-    '<button id="btnMove" class="claim big" ' + (g < 1 ? 'disabled style="opacity:.4;animation:none"' : '') + '>Move District (+' + g + ' Fame)</button>' +
+    '<p>Income after moving: <b>x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * FAME_BONUS).toFixed(2) + '</b></p>' +
+    '<p><small>You can move once you would gain ' + MIN_MOVE + ' Fame (about ' + yen(FAME_BASE * MIN_MOVE * MIN_MOVE) + ' earned on one street).</small></p>' +
+    '<button id="btnMove" class="claim big" ' + (g < MIN_MOVE ? 'disabled style="opacity:.4;animation:none"' : '') + '>Move District (+' + g + ' Fame)</button>' +
     '<div class="sect" style="margin-top:16px">STATS</div>' +
-    '<p>Orders served: ' + fmt(S.stats.cycles) + ' · Critics caught: ' + S.stats.critics + ' · Daily streak: ' + S.streak + ' day' + (S.streak === 1 ? '' : 's') + '</p>' +
+    '<p>Orders served: ' + fmt(S.stats.cycles) + ' · VIPs served: ' + S.stats.critics + ' · Best combo: x' + (1 + Math.min(COMBO_MAX, S.stats.bestCombo) * COMBO_STEP).toFixed(2) + ' · Daily streak: ' + S.streak + ' day' + (S.streak === 1 ? '' : 's') + '</p>' +
     '<p>Offline earnings cap: ' + offlineCapH() + 'h</p>' +
     '<p style="margin-top:14px"><button id="btnReset" class="pill">Reset save</button></p></div>';
-  const mv = $('btnMove'); if (mv && g >= 1) mv.addEventListener('click', () => { moveDistrict(); buildDistrict(); });
+  const mv = $('btnMove'); if (mv && g >= MIN_MOVE) mv.addEventListener('click', () => { moveDistrict(); buildDistrict(); });
   $('btnReset').addEventListener('click', () => {
-    if (confirm('Erase all progress and start over?')) { STORE.removeItem(SAVE_KEY); S = freshState(); S.lastSave = Date.now(); checkNewDay(); buildStallRows(); buildDistrict(); save(); }
+    showModal('Erase all progress?', '<p>Stalls, cooks, upgrades and Fame will be gone. This cannot be undone.</p>', 'Erase', () => {
+      try { STORE.removeItem(SAVE_KEY); } catch (e) {}
+      S = freshState(); S.lastSave = Date.now(); checkNewDay(); resetRuntime();
+      setVolumes(); soundLabels(); document.querySelectorAll('.bm').forEach(x => x.classList.toggle('active', x.dataset.m === S.buyMode));
+      buildStallRows(); buildBg(); buildDistrict(); save();
+    }, 'Cancel');
   });
 }
 
@@ -736,17 +1075,47 @@ function updateGoal() {
 $('goalClaim').addEventListener('click', () => {
   const g = curGoal(), [c, n] = g.c(S);
   if (c < n) return;
-  if (g.r !== 0) earn(goalReward(g));
-  S.goal++; sfx.claim(); save();
+  if (g.r !== 0) { const v = goalReward(g); earn(v); const m = $('goalClaim').getBoundingClientRect(); coinBurst(m.left + m.width / 2, m.top, 8); }
+  S.goal++; sfx.claim(); save(); lastInput = perfNow();
 });
 
-function showModal(title, html, ok = 'OK', onOk = null) {
+// first-minute guide: a pointing hand on the next thing to do
+const hand = $('hand');
+function guideTarget() {
+  if (!$('modal').classList.contains('hidden')) return null;
+  if (critic.active && S.stats.critics < 2) { const f = stallFx[critic.stall]; if (f.box) return { x: f.cx, y: f.box.y + f.box.h * 0.55 }; }
+  if (S.goal > 5) return null;
+  const g = curGoal(), [c, n] = g.c(S);
+  if (c >= n) { const r = $('goalClaim').getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }
+  const fx0 = stallFx[0];
+  if (S.goal === 0) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
+  if (perfNow() - lastInput < 2500) return null; // only when the player hesitates
+  if (S.goal === 1 || S.goal === 2) {
+    if (S.money < costFor(0, buyAmount(0))) return fx0.box && !S.stalls[0].cook ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
+    const b = rows[0].buy.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+  }
+  if (S.goal === 3) { const f = stallFx[1]; if (S.money < costFor(1, 1)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; return f.box ? { x: f.cx, y: f.box.y + f.box.h * 0.6 } : null; }
+  if (S.goal === 4) { if (S.money < STALLS[0].cook) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; const b = rows[0].cook.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }
+  if (S.goal === 5) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
+  return null;
+}
+function updateHand() {
+  const tg = TRAILER ? null : guideTarget();
+  hand.classList.toggle('hidden', !tg);
+  if (tg) { const l = Math.round(tg.x) + 'px', t = Math.round(tg.y) + 'px'; if (hand.style.left !== l) hand.style.left = l; if (hand.style.top !== t) hand.style.top = t; }
+}
+
+function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
   $('mTitle').textContent = title; $('mBody').innerHTML = html; $('mOk').textContent = ok;
-  $('modal').classList.remove('hidden');
-  $('mOk').onclick = () => { $('modal').classList.add('hidden'); if (onOk) onOk(); };
+  $('mBody').onclick = null;
+  const cb = $('mCancel'); cb.classList.toggle('hidden', !cancel); cb.textContent = cancel || 'Cancel';
+  $('modal').classList.remove('hidden'); gpSync();
+  const close = () => { $('modal').classList.add('hidden'); gpSync(); };
+  $('mOk').onclick = () => { audioInit(); close(); if (onOk) onOk(); };
+  cb.onclick = close;
 }
 let toastT = 0;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.6; }
+function toast(msg) { if (TRAILER) return; const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.8; }
 
 function dailyHtml() {
   const d = S.daily;
@@ -759,41 +1128,68 @@ function dailyHtml() {
   });
   const all = d.tasks.every(t => t.got);
   h += '<p><small>' + (d.all ? 'All done today. See you tomorrow!' : all ? '' : 'Finish all 3 for a bonus of 30 min of income.') + '</small></p>';
-  if (all && !d.all) h += '<button class="claim" data-k="all">Claim bonus +' + yen(Math.max(500, incomePerSec(false) * 1800)) + '</button>';
+  if (all && !d.all) h += '<button class="claim" data-k="all">Claim bonus +' + yen(Math.max(500, baseIncome() * 1800)) + '</button>';
+  if (adsOk()) h += '<div class="dtask">Watch a short ad for a ' + BOOST_MIN + ' min Festival Boost (x2 income)<br><button class="claim" data-k="ad">▶ Watch ad</button></div>';
   return h;
 }
 function openDaily() {
+  audioInit();
   showModal('Daily Goals', dailyHtml(), 'Close');
   $('mBody').onclick = e => {
     const k = e.target.dataset && e.target.dataset.k; if (k === undefined) return;
-    if (k === 'all') { if (!S.daily.all) { S.daily.all = true; earn(Math.max(500, incomePerSec(false) * 1800)); sfx.claim(); } }
+    if (k === 'ad') { showRewarded(); return; }
+    if (k === 'all') { if (!S.daily.all) { S.daily.all = true; earn(Math.max(500, baseIncome() * 1800)); sfx.claim(); } }
     else { const t = S.daily.tasks[+k]; if (t && !t.got && taskProg(t) >= t.n) { t.got = true; addBoost(BOOST_MIN); sfx.claim(); toast('Festival Boost! All income x2'); } }
     $('mBody').innerHTML = dailyHtml(); save();
   };
 }
 $('btnDaily').addEventListener('click', openDaily);
-$('btnSound').addEventListener('click', () => { S.mute = !S.mute; setText($('btnSound'), 'Sound: ' + (S.mute ? 'Off' : 'On')); });
+function adsOk() { try { return !!(SDK && SDK.ad && SDK.environment !== 'disabled'); } catch (e) { return false; } }
+function adPause(on) {
+  adPlaying = on; gpSync();
+  if (AU.ctx) { if (on) AU.ctx.suspend(); else if (!document.hidden) AU.ctx.resume(); }
+}
+function showRewarded() {
+  if (!adsOk()) return;
+  try {
+    SDK.ad.requestAd('rewarded', {
+      adStarted: () => adPause(true),
+      adFinished: () => { adPause(false); addBoost(BOOST_MIN); sfx.claim(); toast('Festival Boost! All income x2 for ' + BOOST_MIN + ' min'); save(); if (!$('modal').classList.contains('hidden')) $('mBody').innerHTML = dailyHtml(); },
+      adError: () => { adPause(false); toast('No ad available right now. Try again later.'); },
+    });
+  } catch (e) { adPause(false); }
+}
+function soundLabels() { setText($('btnSound'), (S.mute ? '🔇' : '🔊') + ' Sound'); setText($('btnMusic'), (S.music ? '🎵' : '✕') + ' Music'); $('btnSound').classList.toggle('off', S.mute); $('btnMusic').classList.toggle('off', !S.music); }
+$('btnSound').addEventListener('click', () => { S.mute = !S.mute; audioInit(); setVolumes(); soundLabels(); save(); });
+$('btnMusic').addEventListener('click', () => { S.music = !S.music; audioInit(); setVolumes(); soundLabels(); save(); });
 
 function updateTop() {
   setText($('money'), yen(S.money));
-  setText($('rate'), yen(incomePerSec(false)) + ' / sec');
+  const ips = incomePerSec(true);
+  setText($('rate'), ips > 0 ? yen(ips) + ' / sec' : 'tap stalls to cook');
   const left = S.boostUntil - Date.now(), rush = critic.rushUntil - perfNow();
   $('boost').classList.toggle('hidden', left <= 0 && rush <= 0);
   if (rush > 0) setText($('boost'), 'RUSH x3 · ' + Math.ceil(rush / 1000) + 's');
   else if (left > 0) setText($('boost'), 'Festival x2 · ' + fmtTime(left / 1000));
   const d = S.daily, canClaim = d && (d.tasks.some(t => !t.got && taskProg(t) >= t.n) || (!d.all && d.tasks.every(t => t.got)));
   $('dailyDot').classList.toggle('hidden', !canClaim);
+  const cm = comboMult(), ce = $('combo');
+  ce.classList.toggle('hidden', combo.n < 2);
+  if (combo.n >= 2) { setText($('comboTxt'), 'COMBO x' + cm.toFixed(2)); $('comboBar').style.width = Math.min(100, combo.n / COMBO_MAX * 100) + '%'; ce.classList.toggle('hot', combo.n >= 30); }
 }
 
 // ---------- Main loop ----------
 let last = perfNow(), uiAcc = 0, saveAcc = 0;
 function frame(now) {
-  let dt = Math.min(0.25, (now - last) / 1000); last = now;
+  requestAnimationFrame(frame); // first, so one bad frame can't stop the game
+  let dt = Math.min(0.25, Math.max(0, (now - last) / 1000)); last = now; DT_NOW = dt;
   const t = now / 1000;
-  step(dt);
-  render(dt, t);
+  if (adPlaying) return;
+  try { step(dt); render(dt, t); } catch (e) { console.error(e); }
   uiAcc += dt; saveAcc += dt;
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.add('hidden'); }
+  if (bump > 0) { moneyEl.style.transform = 'scale(' + (1 + bump * 0.12) + ')'; bump = Math.max(0, bump - dt * 5); if (!bump) moneyEl.style.transform = ''; }
+  updateHand();
   if (uiAcc > 0.1) {
     uiAcc = 0;
     if (checkNewDay()) toast('New day! Fresh Daily Goals are up.');
@@ -803,26 +1199,39 @@ function frame(now) {
     dirty = false;
   }
   if (saveAcc > 5) { saveAcc = 0; save(); }
-  requestAnimationFrame(frame);
 }
 
-// Large background gaps (tab hidden): settle like offline time on return.
+// Large background gaps (tab hidden): settle like offline time on return; pause audio while hidden.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) save();
-  else { offlineCatchUp(); last = perfNow(); }
+  if (document.hidden) { save(); if (AU.ctx) AU.ctx.suspend(); }
+  else { offlineCatchUp(); last = perfNow(); if (AU.ctx && !adPlaying) AU.ctx.resume(); }
+  gpSync();
 });
 window.addEventListener('pagehide', save);
 window.addEventListener('resize', resize);
+if (window.ResizeObserver) new ResizeObserver(() => measureUi()).observe(document.getElementById('top'));
+// Space = tap the stall that needs it (VIP first). Arrow/space never scroll the page around the game.
+window.addEventListener('keydown', e => {
+  if (['ArrowUp', 'ArrowDown', ' '].includes(e.key) && e.target === document.body) e.preventDefault();
+  if (e.key !== ' ' || e.repeat || !$('modal').classList.contains('hidden')) return;
+  if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow'))) return;
+  e.preventDefault();
+  const i = critic.active ? critic.stall : S.stalls.findIndex(s => s.n > 0 && !s.cook);
+  if (i >= 0) { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); }
+});
+// after a mouse click on a button, give focus back to the page so Space keeps cooking
+document.addEventListener('pointerup', e => { if (e.pointerType === 'mouse' && e.target.closest && e.target.closest('button')) setTimeout(() => { if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur(); }, 0); });
+try { if (SDK && SDK.game && SDK.game.addSettingsChangeListener) SDK.game.addSettingsChangeListener(() => setVolumes()); } catch (e) {}
 
 // ---------- Boot ----------
 buildStallRows();
 document.querySelectorAll('.bm').forEach(x => x.classList.toggle('active', x.dataset.m === S.buyMode));
-setText($('btnSound'), 'Sound: ' + (S.mute ? 'Off' : 'On'));
+soundLabels();
 resize();
 const isNewDay = checkNewDay();
 if (TRAILER) runTrailer(); else offlineCatchUp();
 if (isNewDay && S.stats.cycles > 0 && $('modal').classList.contains('hidden')) toast('New day! Fresh Daily Goals are up.');
 save();
 if (!FRAMES) requestAnimationFrame(frame);
-try { if (SDK && SDK.game) SDK.game.gameplayStart(); } catch (e) {}
+if (!artPending) artReady();
 }

@@ -36,6 +36,14 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
   color: var(--gold); font-size: 0.85em;
 }
 .topbtns { margin-left: auto; display: flex; gap: 6px; }
+.pill.off { opacity: 0.55; }
+#money { display: inline-block; transform-origin: left center; }
+.combo { min-width: 150px; padding: 4px 10px; border-radius: 10px; background: rgba(40, 20, 0, 0.7); border: 1px solid var(--gold); color: var(--gold); font-weight: 900; font-size: 0.9em; }
+.combo.hot { box-shadow: 0 0 16px rgba(255, 211, 90, 0.8); animation: pulse 0.4s infinite alternate; }
+.cbar { height: 4px; background: rgba(255, 255, 255, 0.15); border-radius: 2px; margin-top: 3px; overflow: hidden; }
+.cbar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--gold), #ff6a3d); }
+.hand { position: fixed; z-index: 8; font-size: 44px; pointer-events: none; transform: translate(-20%, 0); filter: drop-shadow(0 0 8px rgba(255, 211, 90, 0.9)); animation: tapHand 0.9s infinite ease-in-out; }
+@keyframes tapHand { 0%, 100% { margin-top: 18px; } 50% { margin-top: 0; } }
 .pill {
   background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; position: relative;
 }
@@ -69,16 +77,19 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .tabbody { overflow-y: auto; flex: 1; padding: 4px 8px 12px; }
 
 .row {
-  display: grid; grid-template-columns: 44px 1fr auto; gap: 4px 8px; align-items: center;
+  display: grid; grid-template-columns: 48px 1fr auto; gap: 4px 8px; align-items: center;
   padding: 8px; margin-bottom: 6px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line);
   cursor: pointer;
 }
 .row.locked { opacity: 0.75; cursor: default; }
 .row.ready { border-color: rgba(255, 211, 90, 0.7); }
 .row .ic {
-  grid-row: span 2; width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-size: 26px;
-  background: rgba(255, 255, 255, 0.06); position: relative;
+  grid-row: span 2; width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; font-size: 26px;
+  background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--c) 35%, transparent), rgba(255, 255, 255, 0.04)); position: relative;
+  border: 1px solid color-mix(in srgb, var(--c) 55%, transparent);
 }
+.row .ic img { width: 44px; height: 44px; object-fit: contain; }
+.row .nm em { font-style: normal; color: var(--dim); font-weight: 600; font-size: 0.8em; }
 .row .ic .n {
   position: absolute; bottom: -4px; right: -4px; font-size: 11px; background: var(--pink); border-radius: 6px; padding: 0 4px;
 }
@@ -119,7 +130,8 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .dtask.done { opacity: 0.5; }
 .toast {
   position: fixed; left: calc((100vw - var(--panelW)) / 2); top: 70px; transform: translateX(-50%);
-  background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 16px; border-radius: 999px; z-index: 5;
+  background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 16px; border-radius: 16px; z-index: 5;
+  width: max-content; max-width: min(520px, calc(100vw - var(--panelW) - 24px)); text-align: center;
 }
 
 /* Portrait / narrow: panel at the bottom */
@@ -127,10 +139,11 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
   :root { --panelW: 0px; }
   #panel { left: 0; top: 52%; width: auto; border-left: 0; border-top: 1px solid rgba(255, 63, 164, 0.35); }
   #goal { bottom: calc(48% + 8px); width: calc(100vw - 24px); }
-  .toast { left: 50%; }
+  .toast { left: 0; right: 0; margin: 0 auto; transform: none; max-width: calc(100vw - 24px); }
+  .combo { position: absolute; top: 54px; left: 12px; min-width: 0; }
 }
 
 /* hover-video capture mode (?trailer): only the street canvas, no cursor */
 body.trailer { cursor: none; }
-body.trailer #top, body.trailer #goal, body.trailer #panel, body.trailer #toast, body.trailer #modal { display: none !important; }
+body.trailer #top, body.trailer #goal, body.trailer #panel, body.trailer #toast, body.trailer #modal, body.trailer #hand { display: none !important; }
 body.trailer #street { width: 100vw; height: 100vh; object-fit: contain; }
