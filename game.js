@@ -74,7 +74,7 @@ const DISHES = [
 ].flatMap((names, i) => names.map((name, k) => ({ id: i + '_' + k, stall: i, name, rar: 'crl'[k] })));
 // District perks: pick 1 of 3 each time you move; picks stack
 const PERKS = [
-  { id: 'vip',     name: 'Critic Magnet',    desc: 'VIP critics come 30% more often and pay double' },
+  { id: 'vip',     name: 'Critic Magnet',    desc: 'VIP critics come about 40% more often and pay +50% cash' },
   { id: 'cook',    name: 'Cooks Union',      desc: 'Cooks cost 75% less' },
   { id: 'start',   name: 'Head Start',       desc: 'Start each district with 25 Ramen Carts and 10 Yakitori Grills' },
   { id: 'tap',     name: 'Quick Hands',      desc: 'Taps cook 2x more and combos fade slower' },
@@ -86,7 +86,7 @@ const PERKS = [
 
 const SAVE_KEY = 'neonYatai_v1';
 const FAME_BONUS = 0.1;
-const FAME_BASE = 1e8; // Fame = sqrt(earned / base): ~5 Fame (x1.5) around 12-15 min in a balance sim
+const FAME_BASE = 1e9; // Fame = sqrt(earned / base): ~5 Fame around 8-11 min with lanterns/dishes/trophies (panel sim, 12/13)
 const MIN_MOVE = 5;    // moving earlier than this wipes progress for too little
 const TAP_SEC = 0.25;  // each tap pushes a stall's cooking forward by this many seconds
 const tapPush = ct => Math.max(TAP_SEC / ct, 0.03) * Math.pow(2, perkLv('tap')); // ...but at least 3% of a cycle, so slow stalls still answer taps
@@ -178,7 +178,7 @@ const ACH_BONUS = 0.02;
 const achMult = () => 1 + S.ach.length * ACH_BONUS;
 const permMult = () => fameMult() * achMult(); // lasts: Fame + trophies
 const boostMult = () => (Date.now() < S.boostUntil ? 2 : 1);
-const globalMult = () => permMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * (lantern.frenzyUntil > perfNow() ? 7 : 1) * (lantern.rainbowUntil > perfNow() ? 77 : 1) * comboMult();
+const globalMult = () => permMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * (lantern.frenzyUntil > perfNow() ? 3 : 1) * (lantern.rainbowUntil > perfNow() ? 77 : 1) * comboMult();
 function streetLevel() { let m = Infinity; for (const st of S.stalls) m = Math.min(m, st.n); let k = 0; for (const t of STREET_AT) if (m >= t) k++; return k; }
 function dishMult(i) { let k = 0; for (const id of S.dishes) if (+id.split('_')[0] === i) k++; return (1 + 0.25 * k) * (k >= 3 ? 2 : 1); }
 const cookCost = i => STALLS[i].cook * Math.pow(0.25, perkLv('cook'));
@@ -188,15 +188,15 @@ function stallMult(i) {
   return m * Math.pow(2, streetLevel()) * dishMult(i);
 }
 function speedLevel(i) { const n = S.stalls[i].n; let k = 0; for (const t of SPEED_AT) if (n >= t) k++; return k; }
-const cycleTime = i => STALLS[i].time / Math.pow(2, speedLevel(i)) / (lantern.speedUntil > perfNow() ? 5 : 1);
+const cycleTime = (i, raw = false) => STALLS[i].time / Math.pow(2, speedLevel(i)) / (!raw && lantern.speedUntil > perfNow() ? 5 : 1);
 const nextSpeedAt = i => SPEED_AT.find(t => S.stalls[i].n < t);
 const cycleRev = (i, gm = globalMult()) => STALLS[i].rev * S.stalls[i].n * stallMult(i) * gm;
-function incomePerSec(onlyCooked = true, gm = globalMult()) {
+function incomePerSec(onlyCooked = true, gm = globalMult(), raw = false) {
   let t = 0;
-  STALLS.forEach((_, i) => { const st = S.stalls[i]; if (st.n > 0 && (st.cook || !onlyCooked)) t += cycleRev(i, gm) / cycleTime(i); });
+  STALLS.forEach((_, i) => { const st = S.stalls[i]; if (st.n > 0 && (st.cook || !onlyCooked)) t += cycleRev(i, gm) / cycleTime(i, raw); });
   return t;
 }
-const baseIncome = () => incomePerSec(false, permMult()); // for rewards: ignores temporary boosts
+const baseIncome = () => incomePerSec(false, permMult(), true); // for rewards: ignores temporary boosts
 function offlineCapH() { let h = 4; for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.off) h = Math.max(h, u.off); } return h; }
 function costFor(i, k) {
   const s = STALLS[i], n = S.stalls[i].n;
@@ -221,6 +221,7 @@ const SUF = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
 function fmt(n) {
   if (!isFinite(n)) return '∞';
   if (n < 1000) return Math.floor(n).toString();
+  if (Math.floor(Math.log10(n) / 3) >= SUF.length) return n.toExponential(2).replace('e+', 'e');
   let k = Math.min(SUF.length - 1, Math.floor(Math.log10(n) / 3));
   const v = n / Math.pow(1000, k);
   return (v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.floor(v)) + SUF[k];
@@ -393,31 +394,32 @@ const ACHS = [
   { id: 'cooks', name: 'Head Chef', t: 'Hire all 8 cooks', c: () => S.stalls.every(s => s.cook) },
   ...[[1, 'First Review'], [10, 'Critics\u2019 Darling'], [50, 'Five-Star Rain'], [200, 'Hall of Fame Critic']]
     .map(([v, n]) => ({ id: 'vip' + v, name: n, t: 'Serve ' + v + ' VIP critic' + (v > 1 ? 's' : ''), c: () => S.stats.critics >= v })),
-  ...[[1, 'Lucky Light'], [10, 'Lantern Chaser'], [50, 'Thousand Lights']]
+  ...[[1, 'Lucky Light'], [10, 'Lantern Chaser'], [50, 'Lantern Collector']]
     .map(([v, n]) => ({ id: 'lan' + v, name: n, t: 'Catch ' + v + ' golden lantern' + (v > 1 ? 's' : ''), c: () => S.stats.lanterns >= v })),
   { id: 'combo25', name: 'Hot Hands', t: 'Reach a x1.50 combo', c: () => S.stats.bestCombo >= 25 },
   { id: 'combo50', name: 'Blur of Chopsticks', t: 'Reach a x2.00 combo', c: () => S.stats.bestCombo >= 50 },
   ...[[500, 'Busy Fingers'], [5000, 'Tap Master']].map(([v, n]) => ({ id: 'tap' + v, name: n, t: 'Tap stalls ' + v + ' times', c: () => S.stats.taps >= v })),
-  ...[[1e4, 'Ten Thousand Bowls'], [1e6, 'A Million Orders']].map(([v, n]) => ({ id: 'ord' + v, name: n, t: 'Serve ' + fmt(v).replace('.00', '') + ' orders', c: () => S.stats.cycles >= v })),
+  ...[[1e4, 'Ten Thousand Bowls'], [1e6, 'A Million Orders']].map(([v, n]) => ({ id: 'ord' + v, name: n, t: 'Serve ' + (v >= 1e6 ? '1M' : '10K') + ' orders', c: () => S.stats.cycles >= v })),
   ...[[1, 'Moving Up'], [3, 'Neighborhood Hopper'], [10, 'City Legend']].map(([v, n]) => ({ id: 'mv' + v, name: n, t: 'Move district ' + v + ' time' + (v > 1 ? 's' : ''), c: () => S.district - 1 >= v })),
-  { id: 'signs', name: 'All Lit Up', t: 'Own every Neon Sign at once', c: () => S.ups.length >= UPGRADES.length },
+  { id: 'signs', name: 'All Lit Up', t: 'Buy every upgrade on one street', c: () => S.ups.length >= UPGRADES.length },
   ...[[3, 'Three Nights in a Row'], [7, 'Week of Rain']].map(([v, n]) => ({ id: 'streak' + v, name: n, t: 'Play ' + v + ' days in a row', c: () => S.streak >= v })),
-  ...[[1e6, 'Money Rain'], [1e9, 'Golden Downpour']].map(([v, n]) => ({ id: 'ips' + v, name: n, t: 'Make ' + yenShort(v) + ' / sec', c: () => incomePerSec(true) >= v })),
+  ...[[1e6, 'Money Rain'], [1e9, 'Golden Downpour']].map(([v, n]) => ({ id: 'ips' + v, name: n, t: 'Make ' + yenShort(v) + ' / sec', c: () => incomePerSec(true, permMult(), true) >= v })),
 ];
 const SECRETS = [
-  ['cat', 'Lucky Black Cat', 'Pet the black cat that naps by a stall'],
-  ['rainbow', 'Over the Rainbow', 'Catch a rainbow lantern'],
-  ['night', 'Midnight Snack', 'Run your street between midnight and 5 AM'],
-  ['zen', 'Zen Shopkeeper', 'Just watch the rain for 5 minutes'],
-  ['sign', 'Read the Signs', 'Tap the district sign 7 times'],
-  ['word', 'Say the Word', 'Type the name of a food stall in Japanese'],
-  ['master', 'Combo Master', 'Hold a x2.00 combo for 20 seconds'],
-  ['perfect', 'Perfect Service', 'Serve a VIP critic within 2 seconds'],
+  ['cat', 'Lucky Black Cat', 'Pet the black cat that naps by a stall', 'Some customers have four legs...'],
+  ['rainbow', 'Over the Rainbow', 'Catch a rainbow lantern', 'Not every lantern is gold.'],
+  ['night', 'Midnight Snack', 'Run your street between midnight and 5 AM', 'The street feels different after midnight.'],
+  ['zen', 'Zen Shopkeeper', 'Just watch the rain for 5 minutes', 'Sometimes it is nice to simply listen to the rain.'],
+  ['sign', 'Read the Signs', 'Tap the district sign 7 times', 'Read the district sign. Then read it again. And again...'],
+  ['word', 'Say the Word', 'Type a food stall\'s name on your keyboard', 'Your keyboard knows the menu.'],
+  ['master', 'Combo Master', 'Hold a x2.00 combo for 20 seconds', 'Keep the heat at maximum.'],
+  ['perfect', 'Perfect Service', 'Serve a VIP critic within 2 seconds', 'Critics love speed.'],
 ];
-SECRETS.forEach(([k, name, t]) => ACHS.push({ id: 's_' + k, name, t, secret: true, c: () => !!S.flags[k] }));
+SECRETS.forEach(([k, name, t, hint]) => ACHS.push({ id: 's_' + k, name, t, hint, secret: true, c: () => !!S.flags[k] }));
 function secret(k) { if (S.flags[k]) return false; S.flags[k] = 1; return true; }
 function checkAch() {
-  if (!TRAILER && new Date().getHours() < 5 && S.stats.playSec > 30) secret('night');
+  isNight = new Date().getHours() < 5;
+  if (S.ach.length >= ACHS.length) return;
   if (TRAILER) return;
   const got = ACHS.filter(a => !S.ach.includes(a.id) && a.c());
   if (!got.length) return;
@@ -428,27 +430,29 @@ function checkAch() {
 }
 
 // ---------- District perks ----------
-function rollPerks() { const ids = PERKS.map(p => p.id); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; } return ids.slice(0, 3); }
+const PERK_MAX = 3;
+function rollPerks() { const ids = PERKS.map(p => p.id).filter(id => perkLv(id) < PERK_MAX); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; } return ids.slice(0, 3); }
 function applyHeadStart() { const k = perkLv('start'); if (!k) return; S.stalls[0].n = Math.max(S.stalls[0].n, 25 * k); S.stalls[1].n = Math.max(S.stalls[1].n, 10 * k); }
 function pickPerk(id) {
   if (!S.perkOffer || !S.perkOffer.includes(id)) return;
   S.perks.push(id); S.perkPend = Math.max(0, (S.perkPend || 1) - 1);
   S.perkOffer = S.perkPend > 0 ? rollPerks() : null;
+  if (S.perkOffer && !S.perkOffer.length) { S.perkOffer = null; S.perkPend = 0; }
   if (id === 'start') applyHeadStart();
   sfx.claim(); toast(PERKS.find(p => p.id === id).name + ' \u2014 perk unlocked!'); dirty = true; save();
 }
 function perkChoicesHtml() {
   if (!S.perkOffer) return '';
-  return '<div class="sect">PICK A DISTRICT PERK (yours forever)</div>' + S.perkOffer.map(id => {
+  return '<div class="sect">PICK A DISTRICT PERK (yours forever, max Lv' + PERK_MAX + ')</div>' + S.perkOffer.map(id => {
     const p = PERKS.find(x => x.id === id), lv = perkLv(id);
-    return '<div class="urow"><div class="d">' + p.name + (lv ? ' <em>Lv' + (lv + 1) + '</em>' : '') + '<small>' + p.desc + '</small></div><button class="ubuy ok" data-perk="' + id + '">Pick</button></div>';
+    return '<div class="urow"><div class="d">' + p.name + (lv ? ' <em>Lv' + (lv + 1) + '</em>' : '') + '<small>' + p.desc + '</small></div><button class="ubuy ok" data-perk="' + id + '" aria-label="Pick ' + p.name + '">Pick</button></div>';
   }).join('');
 }
 
 // ---------- VIP critic: a gold-umbrella customer who wants 5 quick taps on their stall ----------
 const VIP_TAPS = 5, VIP_TIME = 15;
 const critic = { active: false, stall: -1, need: 0, left: 0, next: perfNow() + 30e3, rushUntil: 0, cust: null };
-const nextCritic = () => perfNow() + (25e3 + Math.random() * 20e3) * Math.pow(0.7, perkLv('vip'));
+const nextCritic = () => perfNow() + Math.max(15e3, (25e3 + Math.random() * 20e3) * Math.pow(0.7, perkLv('vip')));
 function spawnCritic() {
   const owned = S.stalls.map((s, i) => s.n > 0 ? i : -1).filter(i => i >= 0);
   if (!owned.length) return;
@@ -466,7 +470,7 @@ function serveCritic() {
   unstepAside(critic.stall);
   const fx = stallFx[critic.stall];
   if (Math.random() < 0.5 || baseIncome() < 1) {
-    const v = Math.max(50, baseIncome() * 30) * (1 + perkLv('vip'));
+    const v = Math.max(50, baseIncome() * 30) * (1 + 0.5 * perkLv('vip'));
     earn(v); toast('The critic loved it! +' + yen(v)); floatText('+' + yen(v), fx.cx, fx.top - 20, '#ffd35a', 1.6); coinBurst(fx.cx, fx.top + 20, 12);
   } else {
     critic.rushUntil = perfNow() + 12e3; toast('Rave review! Rush hour: x3 income for 12s'); floatText('RUSH x3', fx.cx, fx.top - 20, '#ffd35a', 1.6);
@@ -480,7 +484,7 @@ function missCritic() {
 function unstepAside(i) { if (i >= 0) queues[i].forEach(x => { if (x.slot === 3) x.slot = queues[i].some(y => y !== x && !y.leaving && y.slot === 0) ? 3 : 0; }); }
 // ---------- Golden lantern: floats across the sky now and then; tap it for a surprise ----------
 const lantern = { active: false, x: 0, y: 0, y0: 0, vx: 0, t: 0, life: 11, next: perfNow() + 45e3, frenzyUntil: 0, speedUntil: 0 };
-const nextLantern = () => perfNow() + (60e3 + Math.random() * 90e3) / (1 + perkLv('lantern'));
+const nextLantern = () => perfNow() + (120e3 + Math.random() * 180e3) / (1 + perkLv('lantern'));
 const lanternR = () => Math.max(24, Math.min(area.w, area.h) * 0.05);
 function spawnLantern() {
   const fromLeft = Math.random() < 0.5;
@@ -495,22 +499,22 @@ function catchLantern() {
   const x = lantern.x, y = lantern.y, r = Math.random();
   audioInit(); lastInput = perfNow(); sparks(x, y, '#ffd35a', 26); sfx.lantern(1);
   if (lantern.rainbow) {
-    lantern.rainbowUntil = perfNow() + 7e3; secret('rainbow');
+    lantern.rainbowUntil = perfNow() + 7e3; lantern.frenzyUntil = 0; secret('rainbow');
     ['#ff3fa4', '#ffa02e', '#ffd23a', '#7be36b', '#2ff3ff', '#a36bff'].forEach(c => sparks(x, y, c, 8));
     floatText('RAINBOW x77', x, y - 30, '#ffffff', 2.2); toast('RAINBOW LANTERN! All income x77 for 7s');
   } else if (r < 0.45 || baseIncome() < 1) {
-    const v = Math.max(100, baseIncome() * 90);
+    const v = Math.max(100, baseIncome() * 30);
     earn(v); floatText('+' + yen(v), x, y - 30, '#ffd35a', 1.8); coinBurst(x, y, 14); toast('Golden lantern! +' + yen(v));
   } else if (r < 0.8) {
-    lantern.frenzyUntil = perfNow() + 20e3; floatText('FRENZY x7', x, y - 30, '#ffd35a', 1.8); toast('Lantern Frenzy! All income x7 for 20s');
+    lantern.frenzyUntil = perfNow() + 20e3; floatText('FRENZY x3', x, y - 30, '#ffd35a', 1.8); toast('Lantern Frenzy! All income x3 for 20s');
   } else {
     lantern.speedUntil = perfNow() + 15e3; floatText('KITCHEN RUSH', x, y - 30, '#7dffb0', 1.8); toast('Kitchen Rush! Everything cooks 5x faster for 15s');
   }
   save();
 }
 // ---------- Rare dish drops ----------
-const dish = { next: perfNow() + 50e3 };
-const nextDish = () => perfNow() + 45e3 + Math.random() * 45e3;
+const dish = { next: perfNow() + 60e3 };
+const nextDish = () => perfNow() + 90e3 + Math.random() * 90e3;
 function dropDish() {
   dish.next = nextDish();
   const live = S.stalls.map((st, i) => st.n > 0 && (st.run || st.cook) ? i : -1).filter(i => i >= 0);
@@ -536,13 +540,13 @@ function spawnCat() {
 }
 function petCat() {
   const p = catPos(); cat.active = false; cat.next = nextCat();
-  const v = Math.max(200, baseIncome() * 180); earn(v); lastInput = perfNow();
+  const v = Math.max(200, baseIncome() * 60); earn(v); lastInput = perfNow();
   if (p) { floatText('NYA! +' + yen(v), p.x, p.y - p.sz * 1.6, '#ffd35a', 1.5); coinBurst(p.x, p.y - p.sz, 12); sparks(p.x, p.y - p.sz, '#ffd35a', 16); }
   sfx.lantern(1); secret('cat'); toast('The lucky cat purrs. +' + yen(v)); save();
 }
-let comboMaxT = 0, signTaps = 0, signLast = 0, keyBuf = '';
+let comboMaxT = 0, signTaps = 0, signLast = 0, keyBuf = '', zenT = 0, zenMark = -1, nightT = 0, isNight = false;
 function resetRuntime() { // things that live outside the save
-  cat.active = false; dish.next = nextDish();
+  cat.active = false; dish.next = nextDish(); comboMaxT = 0; keyBuf = ''; signTaps = 0; zenT = 0;
   lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.rainbowUntil = 0; lantern.next = nextLantern();
   critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
   combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null);
@@ -609,7 +613,9 @@ function moveDistrict() {
   if (g < MIN_MOVE) return;
   const keep = { fame: S.fame + g, district: S.district + 1, allEarned: S.allEarned, stats: S.stats, daily: S.daily,
     streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil,
-    perks: S.perks, ach: S.ach, dishes: S.dishes, flags: S.flags, perkPend: (S.perkPend || 0) + 1, perkOffer: S.perkOffer || rollPerks() };
+    perks: S.perks, ach: S.ach, dishes: S.dishes, flags: S.flags, perkPend: 0, perkOffer: null };
+  const offer = S.perkOffer || rollPerks();
+  if (offer.length) { keep.perkOffer = offer; keep.perkPend = (S.perkPend || 0) + 1; }
   S = Object.assign(freshState(), keep);
   applyHeadStart(); resetRuntime();
   sfx.critic(); dirty = true; buildStallRows(); buildBg(); save();
@@ -652,7 +658,9 @@ function step(dt) {
   if (perfNow() > dish.next && S.stats.taps > 3) dropDish();
   if (cat.active) { cat.t += dt; if (cat.t > 14 || S.stalls[cat.stall].n <= 0) { cat.active = false; } }
   else if (perfNow() > cat.next && S.stats.taps > 3) spawnCat();
-  if (S.stats.taps > 3 && !document.hidden && perfNow() - lastInput > 300e3) secret('zen');
+  if (lastInput !== zenMark) { zenMark = lastInput; zenT = 0; }
+  if (S.stats.taps > 3 && !document.hidden) { zenT += dt; if (zenT >= 300) secret('zen'); }
+  if (isNight) { nightT += dt; if (nightT >= 30) secret('night'); }
   comboMaxT = combo.n >= COMBO_MAX ? comboMaxT + dt : 0;
   if (comboMaxT >= 20) secret('master');
 }
@@ -661,7 +669,7 @@ function offlineCatchUp() {
   const away = (Date.now() - S.lastSave) / 1000;
   if (away < 1) return;
   const capped = Math.min(away, offlineCapH() * 3600);
-  const v = incomePerSec(true, permMult()) * capped * (1 + perkLv('night'));
+  const v = incomePerSec(true, permMult(), true) * capped * (1 + perkLv('night'));
   if (v > 0) earn(v);
   save(); // marks this time as paid, so a crash before the next autosave can't pay it twice
   if (away < 60) return;
@@ -682,6 +690,7 @@ const queues = STALLS.map(() => []);
 const panelEl = document.getElementById('panel'), goalEl = document.getElementById('goal');
 
 function resize() {
+  if (lantern.active) { lantern.active = false; lantern.next = perfNow() + 5e3; }
   DPR = Math.min(2, window.devicePixelRatio || 1);
   W = window.innerWidth; H = window.innerHeight;
   if (TRAILER) { DPR = 1; W = TW; H = TH; }
@@ -1064,9 +1073,10 @@ function render(dt, t) {
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
   ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'right';
-  ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, area.y + area.h - 8);
+  ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
   ctx.restore();
 }
+const signY = () => (UI.portrait && !TRAILER ? area.y + 66 : area.y + area.h - 8); // portrait: the goal card covers the bottom
 function drawCat(t) {
   if (!cat.active) return;
   const p = catPos(); if (!p) return;
@@ -1184,9 +1194,9 @@ cv.addEventListener('pointerdown', e => {
   const x = e.clientX, y = e.clientY;
   if (lantern.active && Math.hypot(x - lantern.x, y - lantern.y) < lanternR() * 1.6) { catchLantern(); return; }
   if (cat.active) { const p = catPos(); if (p && Math.hypot(x - p.x, y - (p.y - p.sz * 0.7)) < Math.max(28, p.sz)) { petCat(); return; } }
-  if (x > area.x + area.w - 190 && x < area.x + area.w && y > area.y + area.h - 26 && y < area.y + area.h) {
+  if (x > area.x + area.w - 190 && x < area.x + area.w && y > signY() - 18 && y < signY() + 8) {
     const n = perfNow(); signTaps = n - signLast < 1500 ? signTaps + 1 : 1; signLast = n;
-    if (signTaps >= 7 && secret('sign')) { const v = Math.max(300, baseIncome() * 120); earn(v); floatText('+' + yen(v), area.x + area.w - 80, area.y + area.h - 40, '#ffd35a', 1.4); toast('The sign flickers... a hidden tip jar! +' + yen(v)); save(); }
+    if (signTaps >= 7 && secret('sign')) { const v = Math.max(300, baseIncome() * 120); earn(v); floatText('+' + yen(v), area.x + area.w - 80, signY() + (UI.portrait ? 30 : -30), '#ffd35a', 1.4); toast('The sign flickers... a hidden tip jar! +' + yen(v)); save(); }
     return;
   }
   const i = hitStall(x, y);
@@ -1277,10 +1287,10 @@ function buildDistrict() {
     '<div class="sect">DISTRICT ' + S.district + '</div>' +
     perkChoicesHtml() +
     '<p>Street Fame: <b class="big">' + S.fame + '</b> (each Fame = +' + Math.round(fameBonus() * 100) + '% income, forever)</p>' +
-    '<p>Earned on this street: <b>' + yen(S.runEarned) + '</b></p>' +
+    '<p>Earned on this street: <b id="earnNow">' + yen(S.runEarned) + '</b></p>' +
     '<p>Move to a bigger district to turn your earnings into Fame. Stalls, cooks and Neon Signs reset; Fame stays.</p>' +
     '<p>Fame you would gain now: <b class="big" id="fameNow">' + g + '</b></p>' +
-    '<p>Income after moving: <b>x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * fameBonus()).toFixed(2) + '</b></p>' +
+    '<p>Income after moving: <b id="mvInc">x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * fameBonus()).toFixed(2) + '</b></p>' +
     '<p>Each move also lets you pick a permanent perk.</p>' +
     '<p><small>You can move once you would gain ' + MIN_MOVE + ' Fame (about ' + yen(FAME_BASE * MIN_MOVE * MIN_MOVE) + ' earned on one street).</small></p>' +
     '<button id="btnMove" class="claim big" ' + (g < MIN_MOVE ? 'disabled style="opacity:.4;animation:none"' : '') + '>Move District (+' + g + ' Fame)</button>' +
@@ -1289,8 +1299,6 @@ function buildDistrict() {
     '<p>Offline earnings cap: ' + offlineCapH() + 'h</p>' +
     (S.perks.length ? '<p>Perks: ' + PERKS.filter(p => perkLv(p.id)).map(p => p.name + (perkLv(p.id) > 1 ? ' Lv' + perkLv(p.id) : '')).join(', ') + '</p>' : '') +
     '<p style="margin-top:14px"><button id="btnReset" class="pill">Reset save</button></p></div>';
-  $('tab-district').querySelectorAll('[data-perk]').forEach(b => b.addEventListener('click', () => { pickPerk(b.dataset.perk); buildDistrict(); }));
-  const mv = $('btnMove'); if (mv && g >= MIN_MOVE) mv.addEventListener('click', () => { moveDistrict(); buildDistrict(); });
   $('btnReset').addEventListener('click', () => {
     showModal('Erase all progress?', '<p>Stalls, cooks, upgrades and Fame will be gone. This cannot be undone.</p>', 'Erase', () => {
       try { STORE.removeItem(SAVE_KEY); } catch (e) {}
@@ -1303,6 +1311,7 @@ function buildDistrict() {
 
 function buildTrophies() {
   const n = S.ach.length;
+  const tro = ACHS.filter(a => !a.secret), tg = tro.filter(a => S.ach.includes(a.id)).length;
   let h = '<div class="sect">RARE DISHES ' + S.dishes.length + ' / ' + DISHES.length + '</div><p class="sect" style="color:var(--dim)">Busy stalls sometimes turn out a special dish. Each one: that stall +25% profit. All 3: x2.</p>';
   STALLS.forEach((st, i) => {
     const ds = DISHES.filter(d => d.stall === i), k = ds.filter(d => S.dishes.includes(d.id)).length;
@@ -1311,15 +1320,27 @@ function buildTrophies() {
   });
   const sec = ACHS.filter(a => a.secret), sg = sec.filter(a => S.ach.includes(a.id)).length;
   h += '<div class="sect">SECRETS ' + sg + ' / ' + sec.length + '</div>';
-  for (const a of sec) { const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F52E} ' + a.name : '??? Secret') + '<small>' + (got ? a.t : 'Something hidden on the night street...') + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
-  h += '<div class="sect">TROPHIES ' + n + ' / ' + ACHS.length + ' · +' + Math.round(n * ACH_BONUS * 100) + '% income</div><p class="sect" style="color:var(--dim)">Each trophy adds +' + Math.round(ACH_BONUS * 100) + '% to all income, forever.</p>';
+  for (const a of sec) { const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F52E} ' + a.name : '??? Secret') + '<small>' + (got ? a.t : a.hint) + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
+  h += '<div class="sect">TROPHIES ' + tg + ' / ' + tro.length + ' · all trophies + secrets: +' + Math.round(n * ACH_BONUS * 100) + '% income</div><p class="sect" style="color:var(--dim)">Each trophy adds +' + Math.round(ACH_BONUS * 100) + '% to all income, forever.</p>';
   for (const a of ACHS) { if (a.secret) continue; const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F3C6} ' : '\u{1F512} ') + a.name + '<small>' + a.t + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
   $('tab-trophies').innerHTML = h;
 }
+function updateDistrictLive() { // numbers only, so buttons are not replaced under the finger
+  const g = fameGain(), f = $('fameNow'); if (!f) return;
+  setText(f, String(g)); setText($('earnNow'), yen(S.runEarned));
+  setText($('mvInc'), 'x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * fameBonus()).toFixed(2));
+  const mv = $('btnMove'), off = g < MIN_MOVE;
+  setText(mv, 'Move District (+' + g + ' Fame)');
+  if (mv.disabled !== off) { mv.disabled = off; mv.style.opacity = off ? '.4' : ''; mv.style.animation = off ? 'none' : ''; }
+}
+$('tab-district').addEventListener('click', e => {
+  const pk = e.target.closest('[data-perk]'); if (pk) { pickPerk(pk.dataset.perk); buildDistrict(); return; }
+  const mv = e.target.closest('#btnMove'); if (mv && !mv.disabled && fameGain() >= MIN_MOVE) { moveDistrict(); buildDistrict(); }
+});
 let curTab = 'stalls';
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
   curTab = b.dataset.tab;
-  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
+  document.querySelectorAll('.tab').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
   ['stalls', 'upgrades', 'district', 'trophies'].forEach(k => $('tab-' + k).classList.toggle('hidden', k !== curTab));
   $('buyrow').classList.toggle('hidden', curTab !== 'stalls');
   if (curTab === 'upgrades') buildUpgrades();
@@ -1380,8 +1401,13 @@ function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
   $('mOk').onclick = () => { audioInit(); close(); if (onOk) onOk(); };
   cb.onclick = close;
 }
-let toastT = 0;
-function toast(msg) { if (TRAILER) return; const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.8; }
+let toastT = 0, toastAge = 0; const toastQ = [];
+function showToast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.8; toastAge = 0; }
+function toast(msg) { // a new message waits until the current one has been readable for a moment
+  if (TRAILER) return;
+  if (toastT > 0 && toastAge < 1.6) { toastQ.push(msg); if (toastQ.length > 3) toastQ.shift(); return; }
+  showToast(msg);
+}
 
 function dailyHtml() {
   const d = S.daily;
@@ -1433,10 +1459,11 @@ function updateTop() {
   setText($('money'), yen(S.money));
   const ips = incomePerSec(true);
   setText($('rate'), ips > 0 ? yen(ips) + ' / sec' : 'tap stalls to cook');
-  const left = S.boostUntil - Date.now(), rush = critic.rushUntil - perfNow(), fz = lantern.frenzyUntil - perfNow(), kr = lantern.speedUntil - perfNow();
-  $('boost').classList.toggle('hidden', left <= 0 && rush <= 0 && fz <= 0 && kr <= 0);
-  if (fz > 0) setText($('boost'), 'FRENZY x7 · ' + Math.ceil(fz / 1000) + 's');
-  else if (kr > 0) setText($('boost'), 'KITCHEN RUSH x5 · ' + Math.ceil(kr / 1000) + 's');
+  const left = S.boostUntil - Date.now(), rush = critic.rushUntil - perfNow(), fz = lantern.frenzyUntil - perfNow(), kr = lantern.speedUntil - perfNow(), rb = lantern.rainbowUntil - perfNow();
+  $('boost').classList.toggle('hidden', left <= 0 && rush <= 0 && fz <= 0 && kr <= 0 && !(rb > 0));
+  if (rb > 0) setText($('boost'), 'RAINBOW x77 · ' + Math.ceil(rb / 1000) + 's');
+  else if (fz > 0) setText($('boost'), 'FRENZY x3 · ' + Math.ceil(fz / 1000) + 's');
+  else if (kr > 0) setText($('boost'), 'COOK x5 · ' + Math.ceil(kr / 1000) + 's');
   else if (rush > 0) setText($('boost'), 'RUSH x3 · ' + Math.ceil(rush / 1000) + 's');
   else if (left > 0) setText($('boost'), 'Festival x2 · ' + fmtTime(left / 1000));
   const d = S.daily, canClaim = d && (d.tasks.some(t => !t.got && taskProg(t) >= t.n) || (!d.all && d.tasks.every(t => t.got)));
@@ -1456,15 +1483,14 @@ function frame(now) {
   if (adPlaying) return;
   try { step(dt); render(dt, t); } catch (e) { console.error(e); }
   uiAcc += dt; saveAcc += dt;
-  if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.add('hidden'); }
+  if (toastT > 0) { toastT -= dt; toastAge += dt; if (toastQ.length && toastAge >= 1.6) showToast(toastQ.shift()); else if (toastT <= 0) $('toast').classList.add('hidden'); }
   if (bump > 0) { moneyEl.style.transform = 'scale(' + (1 + bump * 0.12) + ')'; bump = Math.max(0, bump - dt * 5); if (!bump) moneyEl.style.transform = ''; }
   updateHand();
   if (uiAcc > 0.1) {
     uiAcc = 0;
     if (checkNewDay()) toast('New day! Fresh Daily Goals are up.');
     updateTop(); updateStallRows(); updateGoal(); updateUpgrades(); checkAch();
-    if (curTab === 'district' && dirty) { buildDistrict(); }
-    if (curTab === 'district') { const f = $('fameNow'); if (f && +f.textContent !== fameGain()) buildDistrict(); }
+    if (curTab === 'district') { if (dirty) buildDistrict(); else updateDistrictLive(); }
     dirty = false;
   }
   if (saveAcc > 5) { saveAcc = 0; save(); }
@@ -1473,17 +1499,18 @@ function frame(now) {
 // Large background gaps (tab hidden): settle like offline time on return; pause audio while hidden.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { save(); if (AU.ctx) AU.ctx.suspend(); }
-  else { offlineCatchUp(); last = perfNow(); if (AU.ctx && !adPlaying) AU.ctx.resume(); }
+  else { offlineCatchUp(); last = perfNow(); lastInput = perfNow(); if (AU.ctx && !adPlaying) AU.ctx.resume(); }
   gpSync();
 });
 window.addEventListener('pagehide', save);
+document.addEventListener('pointerdown', () => { lastInput = perfNow(); }, true);
 window.addEventListener('resize', resize);
 if (window.ResizeObserver) new ResizeObserver(() => measureUi()).observe(document.getElementById('top'));
 // Space = tap the stall that needs it (VIP first). Arrow/space never scroll the page around the game.
 window.addEventListener('keydown', e => {
-  if (e.key && e.key.length === 1 && /[a-z]/i.test(e.key)) {
+  if (e.key && e.key.length === 1 && /[a-z]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
     keyBuf = (keyBuf + e.key.toUpperCase()).slice(-12);
-    if (/(RAMEN|YAKITORI|ODEN|TAKOYAKI|GYOZA|TAIYAKI|KAKIGORI|YATAI)$/.test(keyBuf) && secret('word')) {
+    if (/(RAMEN|YAKITORI|ODEN|TAKOYAKI|GYOZA|TAIYAKI|KAKIGORI|OCHA|MATCHA|YATAI)$/.test(keyBuf) && secret('word')) {
       const v = Math.max(300, baseIncome() * 120); earn(v); keyBuf = '';
       STALLS.forEach((s, j) => { const f = stallFx[j]; f.open = 1; if (f.box) sparks(f.cx, f.top + f.box.h * 0.4, s.color, 10); });
       sfx.critic(); toast('The whole street lights up! +' + yen(v)); save();
@@ -1493,7 +1520,7 @@ window.addEventListener('keydown', e => {
   if (e.key !== ' ' || e.repeat || !$('modal').classList.contains('hidden')) return;
   if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow'))) return;
   e.preventDefault();
-  if (lantern.active) { catchLantern(); return; }
+  if (lantern.active && lantern.t > 0.3 && lantern.x > area.x && lantern.x < area.x + area.w) { catchLantern(); return; }
   const i = critic.active ? critic.stall : S.stalls.findIndex(s => s.n > 0 && !s.cook);
   if (i >= 0) { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); }
 });
