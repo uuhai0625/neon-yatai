@@ -115,6 +115,8 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .urow .tick { color: var(--gold); font-size: 1.2em; padding: 0 6px; }
 .urow em { color: var(--gold); font-style: normal; font-size: 0.85em; }
 .sect.street { color: var(--gold); }
+.urow .dic { width: 38px; height: 38px; border-radius: 8px; object-fit: cover; }
+.dishrow small span { white-space: nowrap; }
 .sect { color: var(--cyan); font-size: 0.8em; letter-spacing: 1px; margin: 10px 0 6px; }
 .district p { color: var(--dim); font-weight: 600; margin: 6px 0; }
 .district .big { font-size: 1.4em; color: var(--gold); }

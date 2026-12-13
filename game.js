@@ -60,6 +60,18 @@ UPGRADES.push({ id: 'off_3', off: 24, cost: 50e9, name: 'Never-Closing Street', 
 UPGRADES.sort((a, b) => a.cost - b.cost);
 // Street milestones: when EVERY stall owns at least N, all profit x2 (stacks)
 const STREET_AT = [10, 25, 50, 100, 150, 200, 300, 400, 500];
+// Rare dishes: a stall now and then turns out a special dish. 3 per stall; each = that stall +25%, all 3 = that stall x2
+const RARITY = { c: { name: 'Common', col: '#cfe8ff', w: 6 }, r: { name: 'Rare', col: '#4aa8ff', w: 3 }, l: { name: 'Legend', col: '#ffd35a', w: 1 } };
+const DISHES = [
+  ['Shoyu Classic', 'Black Garlic Tonkotsu', 'Golden Dragon Ramen'],
+  ['Negima Skewer', 'Tsukune with Egg', 'Phoenix Skewer'],
+  ['Daikon Deluxe', 'Mochi Kinchaku', 'Midnight Broth'],
+  ['Classic Takoyaki', 'Cheese Bomb', 'Kraken Ball'],
+  ['Pan-fried Gyoza', 'Soup Dumpling', 'Lucky Gold Gyoza'],
+  ['Red Bean Taiyaki', 'Custard Taiyaki', 'Koi King Taiyaki'],
+  ['Strawberry Snow', 'Matcha Mountain', 'Aurora Ice'],
+  ['Sencha', 'Hojicha Latte', 'Moonlight Matcha'],
+].flatMap((names, i) => names.map((name, k) => ({ id: i + '_' + k, stall: i, name, rar: 'crl'[k] })));
 // District perks: pick 1 of 3 each time you move; picks stack
 const PERKS = [
   { id: 'vip',     name: 'Critic Magnet',    desc: 'VIP critics come 30% more often and pay double' },
@@ -121,7 +133,7 @@ function freshState() {
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
     stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0 },
-    perks: [], perkOffer: null, perkPend: 0, ach: [],
+    perks: [], perkOffer: null, perkPend: 0, ach: [], dishes: [], flags: {},
     daily: null, streak: 0, lastDay: '',
     boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
   };
@@ -140,6 +152,8 @@ function load() {
     if (typeof s.music !== 'boolean') s.music = true;
     if (!Array.isArray(s.perks)) s.perks = [];
     if (!Array.isArray(s.ach)) s.ach = [];
+    if (!Array.isArray(s.dishes)) s.dishes = [];
+    if (!s.flags || typeof s.flags !== 'object') s.flags = {};
     return s;
   } catch (e) { return null; }
 }
@@ -164,13 +178,14 @@ const ACH_BONUS = 0.02;
 const achMult = () => 1 + S.ach.length * ACH_BONUS;
 const permMult = () => fameMult() * achMult(); // lasts: Fame + trophies
 const boostMult = () => (Date.now() < S.boostUntil ? 2 : 1);
-const globalMult = () => permMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * (lantern.frenzyUntil > perfNow() ? 7 : 1) * comboMult();
+const globalMult = () => permMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * (lantern.frenzyUntil > perfNow() ? 7 : 1) * (lantern.rainbowUntil > perfNow() ? 77 : 1) * comboMult();
 function streetLevel() { let m = Infinity; for (const st of S.stalls) m = Math.min(m, st.n); let k = 0; for (const t of STREET_AT) if (m >= t) k++; return k; }
+function dishMult(i) { let k = 0; for (const id of S.dishes) if (+id.split('_')[0] === i) k++; return (1 + 0.25 * k) * (k >= 3 ? 2 : 1); }
 const cookCost = i => STALLS[i].cook * Math.pow(0.25, perkLv('cook'));
 function stallMult(i) {
   let m = 1;
   for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.mult && (u.stall === i || u.stall === -1)) m *= u.mult; }
-  return m * Math.pow(2, streetLevel());
+  return m * Math.pow(2, streetLevel()) * dishMult(i);
 }
 function speedLevel(i) { const n = S.stalls[i].n; let k = 0; for (const t of SPEED_AT) if (n >= t) k++; return k; }
 const cycleTime = i => STALLS[i].time / Math.pow(2, speedLevel(i)) / (lantern.speedUntil > perfNow() ? 5 : 1);
@@ -389,13 +404,26 @@ const ACHS = [
   ...[[3, 'Three Nights in a Row'], [7, 'Week of Rain']].map(([v, n]) => ({ id: 'streak' + v, name: n, t: 'Play ' + v + ' days in a row', c: () => S.streak >= v })),
   ...[[1e6, 'Money Rain'], [1e9, 'Golden Downpour']].map(([v, n]) => ({ id: 'ips' + v, name: n, t: 'Make ' + yenShort(v) + ' / sec', c: () => incomePerSec(true) >= v })),
 ];
+const SECRETS = [
+  ['cat', 'Lucky Black Cat', 'Pet the black cat that naps by a stall'],
+  ['rainbow', 'Over the Rainbow', 'Catch a rainbow lantern'],
+  ['night', 'Midnight Snack', 'Run your street between midnight and 5 AM'],
+  ['zen', 'Zen Shopkeeper', 'Just watch the rain for 5 minutes'],
+  ['sign', 'Read the Signs', 'Tap the district sign 7 times'],
+  ['word', 'Say the Word', 'Type the name of a food stall in Japanese'],
+  ['master', 'Combo Master', 'Hold a x2.00 combo for 20 seconds'],
+  ['perfect', 'Perfect Service', 'Serve a VIP critic within 2 seconds'],
+];
+SECRETS.forEach(([k, name, t]) => ACHS.push({ id: 's_' + k, name, t, secret: true, c: () => !!S.flags[k] }));
+function secret(k) { if (S.flags[k]) return false; S.flags[k] = 1; return true; }
 function checkAch() {
+  if (!TRAILER && new Date().getHours() < 5 && S.stats.playSec > 30) secret('night');
   if (TRAILER) return;
   const got = ACHS.filter(a => !S.ach.includes(a.id) && a.c());
   if (!got.length) return;
   got.forEach(a => S.ach.push(a.id));
   sfx.trophy(); dirty = true; save();
-  toast(got.length === 1 ? '\u{1F3C6} Trophy: ' + got[0].name + ' (+' + Math.round(ACH_BONUS * 100) + '% income)' : '\u{1F3C6} ' + got.length + ' trophies unlocked! +' + Math.round(got.length * ACH_BONUS * 100) + '% income');
+  toast(got.length === 1 ? (got[0].secret ? '\u{1F52E} Secret found: ' : '\u{1F3C6} Trophy: ') + got[0].name + ' (+' + Math.round(ACH_BONUS * 100) + '% income)' : '\u{1F3C6} ' + got.length + ' trophies unlocked! +' + Math.round(got.length * ACH_BONUS * 100) + '% income');
   if (curTab === 'trophies') buildTrophies();
 }
 
@@ -432,6 +460,7 @@ function spawnCritic() {
   toast('A VIP critic is waiting! Tap the ' + STALLS[i].name + ' fast');
 }
 function serveCritic() {
+  if (critic.left > VIP_TIME - 2) secret('perfect');
   const c = critic.cust; critic.active = false; critic.next = nextCritic();
   S.stats.critics++; sfx.critic(); if (c) leaveCustomer(c, true);
   unstepAside(critic.stall);
@@ -455,7 +484,7 @@ const nextLantern = () => perfNow() + (60e3 + Math.random() * 90e3) / (1 + perkL
 const lanternR = () => Math.max(24, Math.min(area.w, area.h) * 0.05);
 function spawnLantern() {
   const fromLeft = Math.random() < 0.5;
-  lantern.active = true; lantern.t = 0;
+  lantern.active = true; lantern.t = 0; lantern.rainbow = S.stats.lanterns >= 3 && Math.random() < 0.06;
   lantern.x = fromLeft ? area.x - 40 : area.x + area.w + 40;
   lantern.vx = (fromLeft ? 1 : -1) * (area.w + 80) / lantern.life;
   lantern.y0 = lantern.y = area.y + area.h * (0.2 + Math.random() * 0.2);
@@ -465,7 +494,11 @@ function catchLantern() {
   lantern.active = false; lantern.next = nextLantern(); S.stats.lanterns++;
   const x = lantern.x, y = lantern.y, r = Math.random();
   audioInit(); lastInput = perfNow(); sparks(x, y, '#ffd35a', 26); sfx.lantern(1);
-  if (r < 0.45 || baseIncome() < 1) {
+  if (lantern.rainbow) {
+    lantern.rainbowUntil = perfNow() + 7e3; secret('rainbow');
+    ['#ff3fa4', '#ffa02e', '#ffd23a', '#7be36b', '#2ff3ff', '#a36bff'].forEach(c => sparks(x, y, c, 8));
+    floatText('RAINBOW x77', x, y - 30, '#ffffff', 2.2); toast('RAINBOW LANTERN! All income x77 for 7s');
+  } else if (r < 0.45 || baseIncome() < 1) {
     const v = Math.max(100, baseIncome() * 90);
     earn(v); floatText('+' + yen(v), x, y - 30, '#ffd35a', 1.8); coinBurst(x, y, 14); toast('Golden lantern! +' + yen(v));
   } else if (r < 0.8) {
@@ -475,8 +508,42 @@ function catchLantern() {
   }
   save();
 }
+// ---------- Rare dish drops ----------
+const dish = { next: perfNow() + 50e3 };
+const nextDish = () => perfNow() + 45e3 + Math.random() * 45e3;
+function dropDish() {
+  dish.next = nextDish();
+  const live = S.stalls.map((st, i) => st.n > 0 && (st.run || st.cook) ? i : -1).filter(i => i >= 0);
+  const pool = DISHES.filter(d => live.includes(d.stall) && !S.dishes.includes(d.id));
+  if (!pool.length) return;
+  let roll = Math.random() * pool.reduce((a, d) => a + RARITY[d.rar].w, 0), d = pool[0];
+  for (const x of pool) { roll -= RARITY[x.rar].w; if (roll <= 0) { d = x; break; } }
+  S.dishes.push(d.id); save();
+  const fx = stallFx[d.stall], R = RARITY[d.rar], k = S.dishes.filter(id => +id.split('_')[0] === d.stall).length;
+  if (fx.box) { floatText('\u2605 ' + d.name, fx.cx, fx.top - 30, R.col, d.rar === 'l' ? 1.7 : 1.35); sparks(fx.cx, fx.top + fx.box.h * 0.4, R.col, d.rar === 'l' ? 30 : 14); fx.open = 1; }
+  sfx.trophy(); dirty = true;
+  toast(R.name + ' dish found: ' + d.name + '! ' + STALLS[d.stall].name + (k >= 3 ? ' set complete: profit x2!' : ' profit +25%'));
+  if (curTab === 'trophies') buildTrophies();
+}
+// ---------- The lucky black cat (hidden): naps by a front stall now and then ----------
+const cat = { active: false, stall: -1, t: 0, next: perfNow() + 180e3 };
+const nextCat = () => perfNow() + 150e3 + Math.random() * 210e3;
+function catPos() { const r = stallFx[cat.stall].box; if (!r) return null; const sz = r.h * 0.2; return { x: r.x + r.w * 0.93, y: r.y + r.h * 1.02, sz }; }
+function spawnCat() {
+  cat.next = nextCat();
+  const front = [0, 1, 2, 3].filter(i => S.stalls[i].n > 0); if (!front.length || Math.random() < 0.35) return;
+  cat.active = true; cat.t = 0; cat.stall = front[Math.floor(Math.random() * front.length)];
+}
+function petCat() {
+  const p = catPos(); cat.active = false; cat.next = nextCat();
+  const v = Math.max(200, baseIncome() * 180); earn(v); lastInput = perfNow();
+  if (p) { floatText('NYA! +' + yen(v), p.x, p.y - p.sz * 1.6, '#ffd35a', 1.5); coinBurst(p.x, p.y - p.sz, 12); sparks(p.x, p.y - p.sz, '#ffd35a', 16); }
+  sfx.lantern(1); secret('cat'); toast('The lucky cat purrs. +' + yen(v)); save();
+}
+let comboMaxT = 0, signTaps = 0, signLast = 0, keyBuf = '';
 function resetRuntime() { // things that live outside the save
-  lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.next = nextLantern();
+  cat.active = false; dish.next = nextDish();
+  lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.rainbowUntil = 0; lantern.next = nextLantern();
   critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
   combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null);
 }
@@ -542,7 +609,7 @@ function moveDistrict() {
   if (g < MIN_MOVE) return;
   const keep = { fame: S.fame + g, district: S.district + 1, allEarned: S.allEarned, stats: S.stats, daily: S.daily,
     streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil,
-    perks: S.perks, ach: S.ach, perkPend: (S.perkPend || 0) + 1, perkOffer: S.perkOffer || rollPerks() };
+    perks: S.perks, ach: S.ach, dishes: S.dishes, flags: S.flags, perkPend: (S.perkPend || 0) + 1, perkOffer: S.perkOffer || rollPerks() };
   S = Object.assign(freshState(), keep);
   applyHeadStart(); resetRuntime();
   sfx.critic(); dirty = true; buildStallRows(); buildBg(); save();
@@ -580,6 +647,14 @@ function step(dt) {
     if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
   } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
   else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER) spawnLantern();
+  if (TRAILER) return;
+  if (paused) { dish.next = Math.max(dish.next, perfNow() + 3e3); cat.next = Math.max(cat.next, perfNow() + 5e3); return; }
+  if (perfNow() > dish.next && S.stats.taps > 3) dropDish();
+  if (cat.active) { cat.t += dt; if (cat.t > 14 || S.stalls[cat.stall].n <= 0) { cat.active = false; } }
+  else if (perfNow() > cat.next && S.stats.taps > 3) spawnCat();
+  if (S.stats.taps > 3 && !document.hidden && perfNow() - lastInput > 300e3) secret('zen');
+  comboMaxT = combo.n >= COMBO_MAX ? comboMaxT + dt : 0;
+  if (comboMaxT >= 20) secret('master');
 }
 
 function offlineCatchUp() {
@@ -974,6 +1049,7 @@ function render(dt, t) {
   }
   ctx.stroke();
   drawCoins(dt);
+  drawCat(t);
   drawLantern(t);
   // floating income
   ctx.textAlign = 'center';
@@ -991,14 +1067,32 @@ function render(dt, t) {
   ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, area.y + area.h - 8);
   ctx.restore();
 }
+function drawCat(t) {
+  if (!cat.active) return;
+  const p = catPos(); if (!p) return;
+  const { x, y, sz } = p, a = Math.min(1, cat.t * 2, (14 - cat.t) * 2);
+  ctx.save(); ctx.globalAlpha = Math.max(0, a); ctx.translate(x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(0, 0, sz * 0.6, sz * 0.12, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#0c0814'; ctx.strokeStyle = 'rgba(255,211,90,0.55)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(0, -sz * 0.42, sz * 0.4, sz * 0.45, 0, 0, 7); ctx.fill(); ctx.stroke(); // body
+  ctx.beginPath(); ctx.arc(-sz * 0.08, -sz * 0.98, sz * 0.27, 0, 7); ctx.fill(); ctx.stroke(); // head
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(-sz * 0.08 + sx * sz * 0.08, -sz * 1.2); ctx.lineTo(-sz * 0.08 + sx * sz * 0.26, -sz * 1.38); ctx.lineTo(-sz * 0.08 + sx * sz * 0.27, -sz * 1.08); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  ctx.lineWidth = sz * 0.1; ctx.strokeStyle = '#0c0814'; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(sz * 0.3, -sz * 0.12); ctx.quadraticCurveTo(sz * 0.75, -sz * 0.2, sz * 0.6 + Math.sin(t * 3) * sz * 0.12, -sz * 0.75); ctx.stroke(); // tail
+  const blink = Math.sin(t * 2.3) > 0.97;
+  ctx.fillStyle = '#ffd35a';
+  for (const ex of [-0.18, 0.02]) { ctx.beginPath(); ctx.ellipse(ex * sz, -sz, sz * 0.06, blink ? sz * 0.01 : sz * 0.07, 0, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
 function drawLantern(t) {
   if (!lantern.active) return;
   const x = lantern.x, y = lantern.y, r = lanternR();
   ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, lantern.t * 2, (lantern.life - lantern.t) * 2));
-  const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.4); g.addColorStop(0, 'rgba(255,211,90,0.55)'); g.addColorStop(1, 'rgba(255,150,40,0)');
+  const hue = (t * 240) % 360, rb = lantern.rainbow;
+  const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.4); g.addColorStop(0, rb ? 'hsla(' + hue + ',100%,65%,0.6)' : 'rgba(255,211,90,0.55)'); g.addColorStop(1, rb ? 'hsla(' + ((hue + 120) % 360) + ',100%,60%,0)' : 'rgba(255,150,40,0)');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.4, 0, 7); ctx.fill();
   ctx.strokeStyle = 'rgba(255,220,150,0.7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, y - r * 1.05); ctx.lineTo(x, y - r * 1.7); ctx.stroke();
-  const bg = ctx.createLinearGradient(x - r, 0, x + r, 0); bg.addColorStop(0, '#ff7a14'); bg.addColorStop(0.5, '#ffe27a'); bg.addColorStop(1, '#ff7a14');
+  const bg = ctx.createLinearGradient(x - r, 0, x + r, 0); bg.addColorStop(0, rb ? 'hsl(' + hue + ',100%,55%)' : '#ff7a14'); bg.addColorStop(0.5, rb ? 'hsl(' + ((hue + 60) % 360) + ',100%,75%)' : '#ffe27a'); bg.addColorStop(1, rb ? 'hsl(' + ((hue + 120) % 360) + ',100%,55%)' : '#ff7a14');
   ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(x, y, r * 0.82, r * 0.92, 0, 0, 7); ctx.fill();
   ctx.strokeStyle = 'rgba(160,60,0,0.45)'; ctx.lineWidth = 1.2;
   for (const k of [0.3, 0.62]) { ctx.beginPath(); ctx.ellipse(x, y, r * 0.82 * k, r * 0.92, 0, 0, 7); ctx.stroke(); }
@@ -1089,6 +1183,12 @@ cv.addEventListener('pointerdown', e => {
   audioInit();
   const x = e.clientX, y = e.clientY;
   if (lantern.active && Math.hypot(x - lantern.x, y - lantern.y) < lanternR() * 1.6) { catchLantern(); return; }
+  if (cat.active) { const p = catPos(); if (p && Math.hypot(x - p.x, y - (p.y - p.sz * 0.7)) < Math.max(28, p.sz)) { petCat(); return; } }
+  if (x > area.x + area.w - 190 && x < area.x + area.w && y > area.y + area.h - 26 && y < area.y + area.h) {
+    const n = perfNow(); signTaps = n - signLast < 1500 ? signTaps + 1 : 1; signLast = n;
+    if (signTaps >= 7 && secret('sign')) { const v = Math.max(300, baseIncome() * 120); earn(v); floatText('+' + yen(v), area.x + area.w - 80, area.y + area.h - 40, '#ffd35a', 1.4); toast('The sign flickers... a hidden tip jar! +' + yen(v)); save(); }
+    return;
+  }
   const i = hitStall(x, y);
   if (i < 0) return;
   if (S.stalls[i].n > 0) tapStall(i, x, y); else if (i === nextLot()) openLot(i);
@@ -1203,8 +1303,17 @@ function buildDistrict() {
 
 function buildTrophies() {
   const n = S.ach.length;
-  let h = '<div class="sect">TROPHIES ' + n + ' / ' + ACHS.length + ' · +' + Math.round(n * ACH_BONUS * 100) + '% income</div><p class="sect" style="color:var(--dim)">Each trophy adds +' + Math.round(ACH_BONUS * 100) + '% to all income, forever.</p>';
-  for (const a of ACHS) { const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F3C6} ' : '\u{1F512} ') + a.name + '<small>' + a.t + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
+  let h = '<div class="sect">RARE DISHES ' + S.dishes.length + ' / ' + DISHES.length + '</div><p class="sect" style="color:var(--dim)">Busy stalls sometimes turn out a special dish. Each one: that stall +25% profit. All 3: x2.</p>';
+  STALLS.forEach((st, i) => {
+    const ds = DISHES.filter(d => d.stall === i), k = ds.filter(d => S.dishes.includes(d.id)).length;
+    h += '<div class="urow dishrow' + (k ? '' : ' bought') + '"><img class="dic" alt="" src="assets/icon_' + artId(st) + '.webp"><div class="d">' + st.name + ' <em>' + k + '/3' + (k >= 3 ? ' \u00b7 x2' : '') + '</em><small>' +
+      ds.map(d => S.dishes.includes(d.id) ? '<span style="color:' + RARITY[d.rar].col + '">\u2605 ' + d.name + '</span>' : '<span>??? (' + RARITY[d.rar].name + ')</span>').join(' \u00b7 ') + '</small></div></div>';
+  });
+  const sec = ACHS.filter(a => a.secret), sg = sec.filter(a => S.ach.includes(a.id)).length;
+  h += '<div class="sect">SECRETS ' + sg + ' / ' + sec.length + '</div>';
+  for (const a of sec) { const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F52E} ' + a.name : '??? Secret') + '<small>' + (got ? a.t : 'Something hidden on the night street...') + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
+  h += '<div class="sect">TROPHIES ' + n + ' / ' + ACHS.length + ' · +' + Math.round(n * ACH_BONUS * 100) + '% income</div><p class="sect" style="color:var(--dim)">Each trophy adds +' + Math.round(ACH_BONUS * 100) + '% to all income, forever.</p>';
+  for (const a of ACHS) { if (a.secret) continue; const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F3C6} ' : '\u{1F512} ') + a.name + '<small>' + a.t + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
   $('tab-trophies').innerHTML = h;
 }
 let curTab = 'stalls';
@@ -1372,6 +1481,14 @@ window.addEventListener('resize', resize);
 if (window.ResizeObserver) new ResizeObserver(() => measureUi()).observe(document.getElementById('top'));
 // Space = tap the stall that needs it (VIP first). Arrow/space never scroll the page around the game.
 window.addEventListener('keydown', e => {
+  if (e.key && e.key.length === 1 && /[a-z]/i.test(e.key)) {
+    keyBuf = (keyBuf + e.key.toUpperCase()).slice(-12);
+    if (/(RAMEN|YAKITORI|ODEN|TAKOYAKI|GYOZA|TAIYAKI|KAKIGORI|YATAI)$/.test(keyBuf) && secret('word')) {
+      const v = Math.max(300, baseIncome() * 120); earn(v); keyBuf = '';
+      STALLS.forEach((s, j) => { const f = stallFx[j]; f.open = 1; if (f.box) sparks(f.cx, f.top + f.box.h * 0.4, s.color, 10); });
+      sfx.critic(); toast('The whole street lights up! +' + yen(v)); save();
+    }
+  }
   if (['ArrowUp', 'ArrowDown', ' '].includes(e.key) && e.target === document.body) e.preventDefault();
   if (e.key !== ' ' || e.repeat || !$('modal').classList.contains('hidden')) return;
   if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow'))) return;
