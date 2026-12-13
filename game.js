@@ -58,13 +58,26 @@ UPGRADES.push({ id: 'off_1', off: 8, cost: 50e3, name: 'Night Shift Roster', des
 UPGRADES.push({ id: 'off_2', off: 12, cost: 50e6, name: 'Late-Late Shift', desc: 'Offline earnings up to 12 hours' });
 UPGRADES.push({ id: 'off_3', off: 24, cost: 50e9, name: 'Never-Closing Street', desc: 'Offline earnings up to 24 hours' });
 UPGRADES.sort((a, b) => a.cost - b.cost);
+// Street milestones: when EVERY stall owns at least N, all profit x2 (stacks)
+const STREET_AT = [10, 25, 50, 100, 150, 200, 300, 400, 500];
+// District perks: pick 1 of 3 each time you move; picks stack
+const PERKS = [
+  { id: 'vip',     name: 'Critic Magnet',    desc: 'VIP critics come 30% more often and pay double' },
+  { id: 'cook',    name: 'Cooks Union',      desc: 'Cooks cost 75% less' },
+  { id: 'start',   name: 'Head Start',       desc: 'Start each district with 25 Ramen Carts and 10 Yakitori Grills' },
+  { id: 'tap',     name: 'Quick Hands',      desc: 'Taps cook 2x more and combos fade slower' },
+  { id: 'lantern', name: 'Lantern Festival', desc: 'Golden lanterns float by twice as often' },
+  { id: 'boost',   name: 'Long Festival',    desc: 'Festival Boosts last 50% longer' },
+  { id: 'fame',    name: 'Local Legend',     desc: 'Each Fame gives +2% more income' },
+  { id: 'night',   name: 'Night Owls',       desc: 'Offline earnings x2' },
+];
 
 const SAVE_KEY = 'neonYatai_v1';
 const FAME_BONUS = 0.1;
 const FAME_BASE = 1e8; // Fame = sqrt(earned / base): ~5 Fame (x1.5) around 12-15 min in a balance sim
 const MIN_MOVE = 5;    // moving earlier than this wipes progress for too little
 const TAP_SEC = 0.25;  // each tap pushes a stall's cooking forward by this many seconds
-const tapPush = ct => Math.max(TAP_SEC / ct, 0.03); // ...but at least 3% of a cycle, so slow stalls still answer taps
+const tapPush = ct => Math.max(TAP_SEC / ct, 0.03) * Math.pow(2, perkLv('tap')); // ...but at least 3% of a cycle, so slow stalls still answer taps
 const COMBO_MAX = 50, COMBO_STEP = 0.02; // combo x1.00 .. x2.00 on all income while you keep tapping
 
 // ---------- Art ----------
@@ -107,7 +120,8 @@ function freshState() {
     money: 0, runEarned: 0, allEarned: 0, fame: 0, district: 1,
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
-    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0 },
+    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0 },
+    perks: [], perkOffer: null, perkPend: 0, ach: [],
     daily: null, streak: 0, lastDay: '',
     boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
   };
@@ -124,6 +138,8 @@ function load() {
     s.stats = Object.assign(freshState().stats, d.stats || {});
     s.stalls = STALLS.map((_, i) => Object.assign({ n: 0, cook: false, prog: 0, run: false }, (d.stalls || [])[i] || {}));
     if (typeof s.music !== 'boolean') s.music = true;
+    if (!Array.isArray(s.perks)) s.perks = [];
+    if (!Array.isArray(s.ach)) s.ach = [];
     return s;
   } catch (e) { return null; }
 }
@@ -141,16 +157,23 @@ const combo = { n: 0, last: 0 };
 const comboMult = () => 1 + Math.min(COMBO_MAX, Math.floor(combo.n)) * COMBO_STEP;
 
 // ---------- Economy ----------
-const fameMult = () => 1 + S.fame * FAME_BONUS;
+const perkLv = id => S.perks.filter(x => x === id).length;
+const fameBonus = () => FAME_BONUS + 0.02 * perkLv('fame');
+const fameMult = () => 1 + S.fame * fameBonus();
+const ACH_BONUS = 0.02;
+const achMult = () => 1 + S.ach.length * ACH_BONUS;
+const permMult = () => fameMult() * achMult(); // lasts: Fame + trophies
 const boostMult = () => (Date.now() < S.boostUntil ? 2 : 1);
-const globalMult = () => fameMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * comboMult();
+const globalMult = () => permMult() * boostMult() * (critic.rushUntil > perfNow() ? 3 : 1) * (lantern.frenzyUntil > perfNow() ? 7 : 1) * comboMult();
+function streetLevel() { let m = Infinity; for (const st of S.stalls) m = Math.min(m, st.n); let k = 0; for (const t of STREET_AT) if (m >= t) k++; return k; }
+const cookCost = i => STALLS[i].cook * Math.pow(0.25, perkLv('cook'));
 function stallMult(i) {
   let m = 1;
   for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.mult && (u.stall === i || u.stall === -1)) m *= u.mult; }
-  return m;
+  return m * Math.pow(2, streetLevel());
 }
 function speedLevel(i) { const n = S.stalls[i].n; let k = 0; for (const t of SPEED_AT) if (n >= t) k++; return k; }
-const cycleTime = i => STALLS[i].time / Math.pow(2, speedLevel(i));
+const cycleTime = i => STALLS[i].time / Math.pow(2, speedLevel(i)) / (lantern.speedUntil > perfNow() ? 5 : 1);
 const nextSpeedAt = i => SPEED_AT.find(t => S.stalls[i].n < t);
 const cycleRev = (i, gm = globalMult()) => STALLS[i].rev * S.stalls[i].n * stallMult(i) * gm;
 function incomePerSec(onlyCooked = true, gm = globalMult()) {
@@ -158,7 +181,7 @@ function incomePerSec(onlyCooked = true, gm = globalMult()) {
   STALLS.forEach((_, i) => { const st = S.stalls[i]; if (st.n > 0 && (st.cook || !onlyCooked)) t += cycleRev(i, gm) / cycleTime(i); });
   return t;
 }
-const baseIncome = () => incomePerSec(false, fameMult()); // for rewards: ignores temporary boosts
+const baseIncome = () => incomePerSec(false, permMult()); // for rewards: ignores temporary boosts
 function offlineCapH() { let h = 4; for (const id of S.ups) { const u = UPGRADES.find(x => x.id === id); if (u && u.off) h = Math.max(h, u.off); } return h; }
 function costFor(i, k) {
   const s = STALLS[i], n = S.stalls[i].n;
@@ -272,6 +295,8 @@ const sfx = {
   claim: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [784, 988, 1175, 1568].forEach((f, k) => tone(f, 0.22, { type: 'triangle', vol: 0.06, at: t + k * 0.07 })); },
   critic: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [523, 659, 784, 1046, 1318].forEach((f, k) => tone(f, 0.3, { type: 'triangle', vol: 0.07, at: t + k * 0.08 })); },
   no: () => tone(180, 0.15, { type: 'square', vol: 0.03, cutoff: 900 }),
+  lantern: k => { const t = AU.ctx ? AU.ctx.currentTime : 0; (k ? [1175, 1480, 1760, 2349, 2960] : [1568, 2093]).forEach((f, j) => tone(f, k ? 0.35 : 0.7, { type: 'sine', vol: k ? 0.06 : 0.035, at: t + j * (k ? 0.06 : 0.2) })); },
+  trophy: () => { const t = AU.ctx ? AU.ctx.currentTime : 0; [659, 784, 988, 1319, 1568].forEach((f, k) => tone(f, 0.3, { type: 'triangle', vol: 0.06, at: t + k * 0.09 })); },
 };
 
 // ---------- Goals (first-session guide) ----------
@@ -281,7 +306,7 @@ const GOALS = [
   { t: 'Own 5 Ramen Carts', c: own(0, 5), r: 10 },
   { t: 'Own 10 Ramen Carts — cooks 2x faster!', c: own(0, 10), r: 30 },
   { t: 'Open the Yakitori Grill (tap the empty lot)', c: own(1, 1), r: 40 },
-  { t: 'Hire a Ramen cook (¥1K) — cooks while you’re away', c: s => [s.stalls[0].cook ? 1 : Math.min(0.99, s.money / STALLS[0].cook), 1], r: 100 },
+  { t: 'Hire a Ramen cook (¥1K) — cooks while you’re away', c: s => [s.stalls[0].cook ? 1 : Math.min(0.99, s.money / cookCost(0)), 1], r: 100 },
   { t: 'Tap fast for a x1.40 combo', c: s => [Math.min(s.stats.bestCombo, 20), 20], r: 200 },
   { t: 'Own 25 Ramen Carts', c: own(0, 25), r: 300 },
   { t: 'Own 10 Yakitori Grills', c: own(1, 10), r: 500 },
@@ -321,6 +346,7 @@ function makeDaily() {
     { k: 'playSec', t: 'Run your street for 5 minutes', n: 300 },
     { k: 'earned', t: 'Earn ' + yen(ips * 600), n: ips * 600 },
     { k: 'taps', t: 'Tap stalls 100 times', n: 100 },
+    { k: 'lanterns', t: 'Catch 3 golden lanterns', n: 3 },
   ];
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return { date: today(), all: false, tasks: pool.slice(0, 3).map(p => ({ ...p, from: statVal(p.k), done: false, got: false })) };
@@ -338,12 +364,63 @@ function checkNewDay() {
   return true;
 }
 const BOOST_MIN = 10;
-function addBoost(min) { S.boostUntil = Math.max(Date.now(), S.boostUntil) + min * 60e3; }
+function addBoost(min) { S.boostUntil = Math.max(Date.now(), S.boostUntil) + min * (1 + 0.5 * perkLv('boost')) * 60e3; }
+
+// ---------- Trophies: each one = +2% income forever ----------
+const yenShort = v => '¥' + fmt(v).replace('.00', '');
+const maxOwned = () => Math.max(...S.stalls.map(s => s.n));
+const ACHS = [
+  ...[[1e3, 'Pocket Change'], [1e6, 'Millionaire Stall'], [1e9, 'Neon Tycoon'], [1e12, 'Street Empire'], [1e15, 'Legend of the Night Market']]
+    .map(([v, n], k) => ({ id: 'earn' + k, name: n, t: 'Earn ' + yenShort(v) + ' in total', c: () => S.allEarned >= v })),
+  ...[[25, 'Getting Busy'], [100, 'Chain Owner'], [250, 'Franchise King'], [500, 'Five Hundred Club']]
+    .map(([v, n]) => ({ id: 'own' + v, name: n, t: 'Own ' + v + ' of one stall', c: () => maxOwned() >= v })),
+  { id: 'full', name: 'Full Street', t: 'Open all 8 stalls', c: () => S.stalls.every(s => s.n > 0) },
+  { id: 'cooks', name: 'Head Chef', t: 'Hire all 8 cooks', c: () => S.stalls.every(s => s.cook) },
+  ...[[1, 'First Review'], [10, 'Critics\u2019 Darling'], [50, 'Five-Star Rain'], [200, 'Hall of Fame Critic']]
+    .map(([v, n]) => ({ id: 'vip' + v, name: n, t: 'Serve ' + v + ' VIP critic' + (v > 1 ? 's' : ''), c: () => S.stats.critics >= v })),
+  ...[[1, 'Lucky Light'], [10, 'Lantern Chaser'], [50, 'Thousand Lights']]
+    .map(([v, n]) => ({ id: 'lan' + v, name: n, t: 'Catch ' + v + ' golden lantern' + (v > 1 ? 's' : ''), c: () => S.stats.lanterns >= v })),
+  { id: 'combo25', name: 'Hot Hands', t: 'Reach a x1.50 combo', c: () => S.stats.bestCombo >= 25 },
+  { id: 'combo50', name: 'Blur of Chopsticks', t: 'Reach a x2.00 combo', c: () => S.stats.bestCombo >= 50 },
+  ...[[500, 'Busy Fingers'], [5000, 'Tap Master']].map(([v, n]) => ({ id: 'tap' + v, name: n, t: 'Tap stalls ' + v + ' times', c: () => S.stats.taps >= v })),
+  ...[[1e4, 'Ten Thousand Bowls'], [1e6, 'A Million Orders']].map(([v, n]) => ({ id: 'ord' + v, name: n, t: 'Serve ' + fmt(v).replace('.00', '') + ' orders', c: () => S.stats.cycles >= v })),
+  ...[[1, 'Moving Up'], [3, 'Neighborhood Hopper'], [10, 'City Legend']].map(([v, n]) => ({ id: 'mv' + v, name: n, t: 'Move district ' + v + ' time' + (v > 1 ? 's' : ''), c: () => S.district - 1 >= v })),
+  { id: 'signs', name: 'All Lit Up', t: 'Own every Neon Sign at once', c: () => S.ups.length >= UPGRADES.length },
+  ...[[3, 'Three Nights in a Row'], [7, 'Week of Rain']].map(([v, n]) => ({ id: 'streak' + v, name: n, t: 'Play ' + v + ' days in a row', c: () => S.streak >= v })),
+  ...[[1e6, 'Money Rain'], [1e9, 'Golden Downpour']].map(([v, n]) => ({ id: 'ips' + v, name: n, t: 'Make ' + yenShort(v) + ' / sec', c: () => incomePerSec(true) >= v })),
+];
+function checkAch() {
+  if (TRAILER) return;
+  const got = ACHS.filter(a => !S.ach.includes(a.id) && a.c());
+  if (!got.length) return;
+  got.forEach(a => S.ach.push(a.id));
+  sfx.trophy(); dirty = true; save();
+  toast(got.length === 1 ? '\u{1F3C6} Trophy: ' + got[0].name + ' (+' + Math.round(ACH_BONUS * 100) + '% income)' : '\u{1F3C6} ' + got.length + ' trophies unlocked! +' + Math.round(got.length * ACH_BONUS * 100) + '% income');
+  if (curTab === 'trophies') buildTrophies();
+}
+
+// ---------- District perks ----------
+function rollPerks() { const ids = PERKS.map(p => p.id); for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; } return ids.slice(0, 3); }
+function applyHeadStart() { const k = perkLv('start'); if (!k) return; S.stalls[0].n = Math.max(S.stalls[0].n, 25 * k); S.stalls[1].n = Math.max(S.stalls[1].n, 10 * k); }
+function pickPerk(id) {
+  if (!S.perkOffer || !S.perkOffer.includes(id)) return;
+  S.perks.push(id); S.perkPend = Math.max(0, (S.perkPend || 1) - 1);
+  S.perkOffer = S.perkPend > 0 ? rollPerks() : null;
+  if (id === 'start') applyHeadStart();
+  sfx.claim(); toast(PERKS.find(p => p.id === id).name + ' \u2014 perk unlocked!'); dirty = true; save();
+}
+function perkChoicesHtml() {
+  if (!S.perkOffer) return '';
+  return '<div class="sect">PICK A DISTRICT PERK (yours forever)</div>' + S.perkOffer.map(id => {
+    const p = PERKS.find(x => x.id === id), lv = perkLv(id);
+    return '<div class="urow"><div class="d">' + p.name + (lv ? ' <em>Lv' + (lv + 1) + '</em>' : '') + '<small>' + p.desc + '</small></div><button class="ubuy ok" data-perk="' + id + '">Pick</button></div>';
+  }).join('');
+}
 
 // ---------- VIP critic: a gold-umbrella customer who wants 5 quick taps on their stall ----------
 const VIP_TAPS = 5, VIP_TIME = 15;
 const critic = { active: false, stall: -1, need: 0, left: 0, next: perfNow() + 30e3, rushUntil: 0, cust: null };
-const nextCritic = () => perfNow() + 25e3 + Math.random() * 20e3;
+const nextCritic = () => perfNow() + (25e3 + Math.random() * 20e3) * Math.pow(0.7, perkLv('vip'));
 function spawnCritic() {
   const owned = S.stalls.map((s, i) => s.n > 0 ? i : -1).filter(i => i >= 0);
   if (!owned.length) return;
@@ -360,7 +437,7 @@ function serveCritic() {
   unstepAside(critic.stall);
   const fx = stallFx[critic.stall];
   if (Math.random() < 0.5 || baseIncome() < 1) {
-    const v = Math.max(50, baseIncome() * 30);
+    const v = Math.max(50, baseIncome() * 30) * (1 + perkLv('vip'));
     earn(v); toast('The critic loved it! +' + yen(v)); floatText('+' + yen(v), fx.cx, fx.top - 20, '#ffd35a', 1.6); coinBurst(fx.cx, fx.top + 20, 12);
   } else {
     critic.rushUntil = perfNow() + 12e3; toast('Rave review! Rush hour: x3 income for 12s'); floatText('RUSH x3', fx.cx, fx.top - 20, '#ffd35a', 1.6);
@@ -372,7 +449,34 @@ function missCritic() {
   unstepAside(critic.stall);
 }
 function unstepAside(i) { if (i >= 0) queues[i].forEach(x => { if (x.slot === 3) x.slot = queues[i].some(y => y !== x && !y.leaving && y.slot === 0) ? 3 : 0; }); }
+// ---------- Golden lantern: floats across the sky now and then; tap it for a surprise ----------
+const lantern = { active: false, x: 0, y: 0, y0: 0, vx: 0, t: 0, life: 11, next: perfNow() + 45e3, frenzyUntil: 0, speedUntil: 0 };
+const nextLantern = () => perfNow() + (60e3 + Math.random() * 90e3) / (1 + perkLv('lantern'));
+const lanternR = () => Math.max(24, Math.min(area.w, area.h) * 0.05);
+function spawnLantern() {
+  const fromLeft = Math.random() < 0.5;
+  lantern.active = true; lantern.t = 0;
+  lantern.x = fromLeft ? area.x - 40 : area.x + area.w + 40;
+  lantern.vx = (fromLeft ? 1 : -1) * (area.w + 80) / lantern.life;
+  lantern.y0 = lantern.y = area.y + area.h * (0.2 + Math.random() * 0.2);
+  sfx.lantern(0);
+}
+function catchLantern() {
+  lantern.active = false; lantern.next = nextLantern(); S.stats.lanterns++;
+  const x = lantern.x, y = lantern.y, r = Math.random();
+  audioInit(); lastInput = perfNow(); sparks(x, y, '#ffd35a', 26); sfx.lantern(1);
+  if (r < 0.45 || baseIncome() < 1) {
+    const v = Math.max(100, baseIncome() * 90);
+    earn(v); floatText('+' + yen(v), x, y - 30, '#ffd35a', 1.8); coinBurst(x, y, 14); toast('Golden lantern! +' + yen(v));
+  } else if (r < 0.8) {
+    lantern.frenzyUntil = perfNow() + 20e3; floatText('FRENZY x7', x, y - 30, '#ffd35a', 1.8); toast('Lantern Frenzy! All income x7 for 20s');
+  } else {
+    lantern.speedUntil = perfNow() + 15e3; floatText('KITCHEN RUSH', x, y - 30, '#7dffb0', 1.8); toast('Kitchen Rush! Everything cooks 5x faster for 15s');
+  }
+  save();
+}
 function resetRuntime() { // things that live outside the save
+  lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.next = nextLantern();
   critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
   combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null);
 }
@@ -385,7 +489,7 @@ function tapStall(i, x, y) {
   audioInit(); lastInput = perfNow();
   S.stats.taps++;
   const now = perfNow();
-  combo.n = now - combo.last < 700 ? Math.min(COMBO_MAX, combo.n + 1) : Math.max(1, combo.n * 0.5);
+  combo.n = now - combo.last < 700 + 300 * perkLv('tap') ? Math.min(COMBO_MAX, combo.n + 1) : Math.max(1, combo.n * 0.5);
   combo.last = now; S.stats.bestCombo = Math.max(S.stats.bestCombo, Math.floor(combo.n));
   if (!st.run && !st.cook) { st.run = true; st.prog = 0; st.tapCarry = 0; }
   const push = tapPush(cycleTime(i)); st.prog += push; st.tapCarry = (st.tapCarry || 0) + push; // a tap always pushes the pot forward
@@ -401,11 +505,18 @@ function buyStall(i) {
   const k = buyAmount(i), c = costFor(i, k);
   audioInit(); lastInput = perfNow();
   if (S.money < c) { sfx.no(); return false; }
+  const lv0 = streetLevel();
   S.money -= c; S.stalls[i].n += k; S.stats.buys += k; sfx.buy(); saveSoon();
   const fx = stallFx[i]; fx.pulse = 1;
   if (S.stalls[i].n === k) { toast(STALLS[i].name + ' is open!'); fx.open = 1; if (fx.box) coinBurst(fx.cx, fx.top + fx.box.h * 0.4, 10); }
   const sp = SPEED_AT.find(t => S.stalls[i].n >= t && S.stalls[i].n - k < t);
-  if (sp) { toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!'); fx.open = 1; }
+  if (sp) { toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!'); fx.open = 1; if (fx.box) { floatText('SPEED x2!', fx.cx, fx.top - 24, '#7dffb0', 1.5); sparks(fx.cx, fx.top + fx.box.h * 0.4, STALLS[i].color, 18); } }
+  const lv1 = streetLevel();
+  if (lv1 > lv0) {
+    toast('Street milestone! Every stall owns ' + STREET_AT[lv1 - 1] + ' — all profit x2!'); sfx.critic();
+    floatText('ALL PROFIT x2', area.x + area.w / 2, area.y + area.h * 0.35, '#ffd35a', 2.2);
+    STALLS.forEach((s, j) => { const f = stallFx[j]; f.open = 1; if (f.box) sparks(f.cx, f.top + f.box.h * 0.4, s.color, 10); });
+  }
   dirty = true;
   return true;
 }
@@ -417,8 +528,8 @@ function openLot(i) {
 function hireCook(i) {
   const st = S.stalls[i];
   audioInit(); lastInput = perfNow();
-  if (st.cook || st.n <= 0 || S.money < STALLS[i].cook) return;
-  S.money -= STALLS[i].cook; st.cook = true; st.run = true; sfx.claim(); toast('Cook hired! ' + STALLS[i].name + ' now runs by itself.'); dirty = true; save();
+  if (st.cook || st.n <= 0 || S.money < cookCost(i)) return;
+  S.money -= cookCost(i); st.cook = true; st.run = true; sfx.claim(); toast('Cook hired! ' + STALLS[i].name + ' now runs by itself.'); dirty = true; save();
 }
 function buyUpgrade(id) {
   const u = UPGRADES.find(x => x.id === id);
@@ -430,11 +541,13 @@ function moveDistrict() {
   const g = fameGain();
   if (g < MIN_MOVE) return;
   const keep = { fame: S.fame + g, district: S.district + 1, allEarned: S.allEarned, stats: S.stats, daily: S.daily,
-    streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil };
+    streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil,
+    perks: S.perks, ach: S.ach, perkPend: (S.perkPend || 0) + 1, perkOffer: S.perkOffer || rollPerks() };
   S = Object.assign(freshState(), keep);
-  resetRuntime();
+  applyHeadStart(); resetRuntime();
   sfx.critic(); dirty = true; buildStallRows(); buildBg(); save();
-  showModal('Welcome to District ' + S.district, '<p>Your Street Fame is now <b>' + S.fame + '</b>.</p><div class="amt">+' + Math.round(S.fame * FAME_BONUS * 100) + '% income</div><p>Bigger crowds, same rain. Build it back up — faster this time.</p>');
+  showModal('Welcome to District ' + S.district, '<p>Your Street Fame is now <b>' + S.fame + '</b>.</p><div class="amt">+' + Math.round(S.fame * fameBonus() * 100) + '% income</div>' + perkChoicesHtml(), 'Decide later');
+  $('mBody').onclick = e => { const id = e.target.dataset && e.target.dataset.perk; if (!id) return; pickPerk(id); $('mOk').click(); };
 }
 
 // ---------- Simulation ----------
@@ -458,18 +571,22 @@ function step(dt) {
     }
   });
   S.stats.playSec += dt;
-  if (combo.n > 0 && perfNow() - combo.last > 1200) combo.n = Math.max(0, combo.n - dt * 12);
+  if (combo.n > 0 && perfNow() - combo.last > 1200 * (1 + perkLv('tap'))) combo.n = Math.max(0, combo.n - dt * 12);
   const paused = !TRAILER && !document.getElementById('modal').classList.contains('hidden');
   if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
   else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
   else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER) spawnCritic();
+  if (lantern.active) {
+    if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
+  } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
+  else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER) spawnLantern();
 }
 
 function offlineCatchUp() {
   const away = (Date.now() - S.lastSave) / 1000;
   if (away < 1) return;
   const capped = Math.min(away, offlineCapH() * 3600);
-  const v = incomePerSec(true, fameMult()) * capped;
+  const v = incomePerSec(true, permMult()) * capped * (1 + perkLv('night'));
   if (v > 0) earn(v);
   save(); // marks this time as paid, so a crash before the next autosave can't pay it twice
   if (away < 60) return;
@@ -857,6 +974,7 @@ function render(dt, t) {
   }
   ctx.stroke();
   drawCoins(dt);
+  drawLantern(t);
   // floating income
   ctx.textAlign = 'center';
   for (const f of floats) {
@@ -872,6 +990,24 @@ function render(dt, t) {
   ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, area.y + area.h - 8);
   ctx.restore();
+}
+function drawLantern(t) {
+  if (!lantern.active) return;
+  const x = lantern.x, y = lantern.y, r = lanternR();
+  ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, lantern.t * 2, (lantern.life - lantern.t) * 2));
+  const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, r * 2.4); g.addColorStop(0, 'rgba(255,211,90,0.55)'); g.addColorStop(1, 'rgba(255,150,40,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.4, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,220,150,0.7)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x, y - r * 1.05); ctx.lineTo(x, y - r * 1.7); ctx.stroke();
+  const bg = ctx.createLinearGradient(x - r, 0, x + r, 0); bg.addColorStop(0, '#ff7a14'); bg.addColorStop(0.5, '#ffe27a'); bg.addColorStop(1, '#ff7a14');
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.ellipse(x, y, r * 0.82, r * 0.92, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(160,60,0,0.45)'; ctx.lineWidth = 1.2;
+  for (const k of [0.3, 0.62]) { ctx.beginPath(); ctx.ellipse(x, y, r * 0.82 * k, r * 0.92, 0, 0, 7); ctx.stroke(); }
+  ctx.fillStyle = '#3a1a08'; ctx.fillRect(x - r * 0.42, y - r * 1.05, r * 0.84, r * 0.2); ctx.fillRect(x - r * 0.42, y + r * 0.85, r * 0.84, r * 0.2);
+  ctx.strokeStyle = '#ffd35a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + r * 1.05); ctx.lineTo(x + Math.sin(t * 4) * 3, y + r * 1.55); ctx.stroke();
+  ctx.fillStyle = '#b3260f'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '900 ' + Math.round(r * 0.8) + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.fillText('福', x, y + 2);
+  ctx.restore();
+  if (Math.random() < 0.5 && parts.length < 220) parts.push({ x: x - Math.sign(lantern.vx) * r * 0.6, y: y + (Math.random() - 0.5) * r, vx: -lantern.vx * 0.1, vy: 10, a: 0.9, r: 2, col: '#ffd35a' });
 }
 function drawVipBadge(i, t) {
   const fx = stallFx[i], r = fx.box; if (!r) return;
@@ -951,18 +1087,20 @@ function hitStall(x, y) {
 }
 cv.addEventListener('pointerdown', e => {
   audioInit();
-  const x = e.clientX, y = e.clientY, i = hitStall(x, y);
+  const x = e.clientX, y = e.clientY;
+  if (lantern.active && Math.hypot(x - lantern.x, y - lantern.y) < lanternR() * 1.6) { catchLantern(); return; }
+  const i = hitStall(x, y);
   if (i < 0) return;
   if (S.stalls[i].n > 0) tapStall(i, x, y); else if (i === nextLot()) openLot(i);
 });
-cv.addEventListener('pointermove', e => { cv.style.cursor = hitStall(e.clientX, e.clientY) >= 0 ? 'pointer' : 'default'; });
+cv.addEventListener('pointermove', e => { const onL = lantern.active && Math.hypot(e.clientX - lantern.x, e.clientY - lantern.y) < lanternR() * 1.6; cv.style.cursor = onL || hitStall(e.clientX, e.clientY) >= 0 ? 'pointer' : 'default'; });
 
 // ---------- DOM UI ----------
 const $ = id => document.getElementById(id);
 let dirty = true;
 const rows = [];
 function buildStallRows() {
-  const box = $('tab-stalls'); box.innerHTML = ''; rows.length = 0;
+  const box = $('tab-stalls'); box.innerHTML = '<div class="sect street" id="streetTag"></div>'; rows.length = 0;
   STALLS.forEach((s, i) => {
     const el = document.createElement('div'); el.className = 'row'; el.tabIndex = 0; el.style.setProperty('--c', s.color);
     el.innerHTML = '<div class="ic"><img alt="" src="assets/icon_' + artId(s) + '.webp" onerror="this.replaceWith(document.createTextNode(\'' + s.icon + '\'))"><span class="n"></span></div>' +
@@ -979,7 +1117,14 @@ function buildStallRows() {
   });
 }
 function setText(el, v) { if (el.textContent !== v) el.textContent = v; }
+function updateStreetTag() {
+  const el = $('streetTag'); if (!el) return;
+  const lv = streetLevel(), nx = STREET_AT[lv], open = S.stalls.filter(s => s.n > 0).length, low = Math.min(...S.stalls.map(s => s.n));
+  const bonus = lv ? 'STREET BONUS x' + Math.pow(2, lv) + ' · ' : '';
+  setText(el, !nx ? bonus + 'All street milestones done!' : open < STALLS.length ? bonus + 'Own ' + nx + ' of all 8 stalls → all profit x2 (' + open + '/8 open)' : bonus + 'Every stall to ' + nx + ' → all profit x2 (lowest ' + low + '/' + nx + ')');
+}
 function updateStallRows() {
+  updateStreetTag();
   const gm = globalMult();
   STALLS.forEach((s, i) => {
     const r = rows[i], st = S.stalls[i];
@@ -997,7 +1142,7 @@ function updateStallRows() {
     if (st.cook) { r.cook.classList.add('hidden'); }
     else {
       r.cook.classList.toggle('hidden', st.n === 0);
-      setText(r.cook, 'Hire cook ' + yen(s.cook)); r.cook.classList.toggle('ok', S.money >= s.cook);
+      setText(r.cook, 'Hire cook ' + yen(cookCost(i))); r.cook.classList.toggle('ok', S.money >= cookCost(i));
     }
     r.bar.style.width = (st.run ? (ct < 0.15 ? 100 : Math.min(1, st.prog) * 100) : 0) + '%';
     setText(r.pv, st.n ? yen(cycleRev(i, gm)) + (st.cook ? '  · auto' : st.run ? '' : '  · tap to cook') : 'Open for ' + yen(s.base));
@@ -1030,17 +1175,21 @@ function buildDistrict() {
   const g = fameGain();
   $('tab-district').innerHTML = '<div class="district">' +
     '<div class="sect">DISTRICT ' + S.district + '</div>' +
-    '<p>Street Fame: <b class="big">' + S.fame + '</b> (each Fame = +' + Math.round(FAME_BONUS * 100) + '% income, forever)</p>' +
+    perkChoicesHtml() +
+    '<p>Street Fame: <b class="big">' + S.fame + '</b> (each Fame = +' + Math.round(fameBonus() * 100) + '% income, forever)</p>' +
     '<p>Earned on this street: <b>' + yen(S.runEarned) + '</b></p>' +
     '<p>Move to a bigger district to turn your earnings into Fame. Stalls, cooks and Neon Signs reset; Fame stays.</p>' +
     '<p>Fame you would gain now: <b class="big" id="fameNow">' + g + '</b></p>' +
-    '<p>Income after moving: <b>x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * FAME_BONUS).toFixed(2) + '</b></p>' +
+    '<p>Income after moving: <b>x' + fameMult().toFixed(2) + ' → x' + (1 + (S.fame + g) * fameBonus()).toFixed(2) + '</b></p>' +
+    '<p>Each move also lets you pick a permanent perk.</p>' +
     '<p><small>You can move once you would gain ' + MIN_MOVE + ' Fame (about ' + yen(FAME_BASE * MIN_MOVE * MIN_MOVE) + ' earned on one street).</small></p>' +
     '<button id="btnMove" class="claim big" ' + (g < MIN_MOVE ? 'disabled style="opacity:.4;animation:none"' : '') + '>Move District (+' + g + ' Fame)</button>' +
     '<div class="sect" style="margin-top:16px">STATS</div>' +
     '<p>Orders served: ' + fmt(S.stats.cycles) + ' · VIPs served: ' + S.stats.critics + ' · Best combo: x' + (1 + Math.min(COMBO_MAX, S.stats.bestCombo) * COMBO_STEP).toFixed(2) + ' · Daily streak: ' + S.streak + ' day' + (S.streak === 1 ? '' : 's') + '</p>' +
     '<p>Offline earnings cap: ' + offlineCapH() + 'h</p>' +
+    (S.perks.length ? '<p>Perks: ' + PERKS.filter(p => perkLv(p.id)).map(p => p.name + (perkLv(p.id) > 1 ? ' Lv' + perkLv(p.id) : '')).join(', ') + '</p>' : '') +
     '<p style="margin-top:14px"><button id="btnReset" class="pill">Reset save</button></p></div>';
+  $('tab-district').querySelectorAll('[data-perk]').forEach(b => b.addEventListener('click', () => { pickPerk(b.dataset.perk); buildDistrict(); }));
   const mv = $('btnMove'); if (mv && g >= MIN_MOVE) mv.addEventListener('click', () => { moveDistrict(); buildDistrict(); });
   $('btnReset').addEventListener('click', () => {
     showModal('Erase all progress?', '<p>Stalls, cooks, upgrades and Fame will be gone. This cannot be undone.</p>', 'Erase', () => {
@@ -1052,14 +1201,21 @@ function buildDistrict() {
   });
 }
 
+function buildTrophies() {
+  const n = S.ach.length;
+  let h = '<div class="sect">TROPHIES ' + n + ' / ' + ACHS.length + ' · +' + Math.round(n * ACH_BONUS * 100) + '% income</div><p class="sect" style="color:var(--dim)">Each trophy adds +' + Math.round(ACH_BONUS * 100) + '% to all income, forever.</p>';
+  for (const a of ACHS) { const got = S.ach.includes(a.id); h += '<div class="urow' + (got ? '' : ' bought') + '"><div class="d">' + (got ? '\u{1F3C6} ' : '\u{1F512} ') + a.name + '<small>' + a.t + '</small></div>' + (got ? '<b class="tick">\u2713</b>' : '') + '</div>'; }
+  $('tab-trophies').innerHTML = h;
+}
 let curTab = 'stalls';
 document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
   curTab = b.dataset.tab;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
-  ['stalls', 'upgrades', 'district'].forEach(k => $('tab-' + k).classList.toggle('hidden', k !== curTab));
+  ['stalls', 'upgrades', 'district', 'trophies'].forEach(k => $('tab-' + k).classList.toggle('hidden', k !== curTab));
   $('buyrow').classList.toggle('hidden', curTab !== 'stalls');
   if (curTab === 'upgrades') buildUpgrades();
   if (curTab === 'district') buildDistrict();
+  if (curTab === 'trophies') buildTrophies();
 }));
 document.querySelectorAll('.bm').forEach(b => b.addEventListener('click', () => {
   S.buyMode = b.dataset.m; document.querySelectorAll('.bm').forEach(x => x.classList.toggle('active', x === b));
@@ -1083,6 +1239,7 @@ $('goalClaim').addEventListener('click', () => {
 const hand = $('hand');
 function guideTarget() {
   if (!$('modal').classList.contains('hidden')) return null;
+  if (lantern.active && S.stats.lanterns < 1 && lantern.x > area.x && lantern.x < area.x + area.w) return { x: lantern.x, y: lantern.y + lanternR() * 1.3 };
   if (critic.active && S.stats.critics < 2) { const f = stallFx[critic.stall]; if (f.box) return { x: f.cx, y: f.box.y + f.box.h * 0.55 }; }
   if (S.goal > 5) return null;
   const g = curGoal(), [c, n] = g.c(S);
@@ -1095,7 +1252,7 @@ function guideTarget() {
     const b = rows[0].buy.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
   }
   if (S.goal === 3) { const f = stallFx[1]; if (S.money < costFor(1, 1)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; return f.box ? { x: f.cx, y: f.box.y + f.box.h * 0.6 } : null; }
-  if (S.goal === 4) { if (S.money < STALLS[0].cook) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; const b = rows[0].cook.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }
+  if (S.goal === 4) { if (S.money < cookCost(0)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; const b = rows[0].cook.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }
   if (S.goal === 5) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
   return null;
 }
@@ -1167,12 +1324,15 @@ function updateTop() {
   setText($('money'), yen(S.money));
   const ips = incomePerSec(true);
   setText($('rate'), ips > 0 ? yen(ips) + ' / sec' : 'tap stalls to cook');
-  const left = S.boostUntil - Date.now(), rush = critic.rushUntil - perfNow();
-  $('boost').classList.toggle('hidden', left <= 0 && rush <= 0);
-  if (rush > 0) setText($('boost'), 'RUSH x3 · ' + Math.ceil(rush / 1000) + 's');
+  const left = S.boostUntil - Date.now(), rush = critic.rushUntil - perfNow(), fz = lantern.frenzyUntil - perfNow(), kr = lantern.speedUntil - perfNow();
+  $('boost').classList.toggle('hidden', left <= 0 && rush <= 0 && fz <= 0 && kr <= 0);
+  if (fz > 0) setText($('boost'), 'FRENZY x7 · ' + Math.ceil(fz / 1000) + 's');
+  else if (kr > 0) setText($('boost'), 'KITCHEN RUSH x5 · ' + Math.ceil(kr / 1000) + 's');
+  else if (rush > 0) setText($('boost'), 'RUSH x3 · ' + Math.ceil(rush / 1000) + 's');
   else if (left > 0) setText($('boost'), 'Festival x2 · ' + fmtTime(left / 1000));
   const d = S.daily, canClaim = d && (d.tasks.some(t => !t.got && taskProg(t) >= t.n) || (!d.all && d.tasks.every(t => t.got)));
   $('dailyDot').classList.toggle('hidden', !canClaim);
+  $('perkDot').classList.toggle('hidden', !S.perkOffer);
   const cm = comboMult(), ce = $('combo');
   ce.classList.toggle('hidden', combo.n < 2);
   if (combo.n >= 2) { setText($('comboTxt'), 'COMBO x' + cm.toFixed(2)); $('comboBar').style.width = Math.min(100, combo.n / COMBO_MAX * 100) + '%'; ce.classList.toggle('hot', combo.n >= 30); }
@@ -1193,7 +1353,7 @@ function frame(now) {
   if (uiAcc > 0.1) {
     uiAcc = 0;
     if (checkNewDay()) toast('New day! Fresh Daily Goals are up.');
-    updateTop(); updateStallRows(); updateGoal(); updateUpgrades();
+    updateTop(); updateStallRows(); updateGoal(); updateUpgrades(); checkAch();
     if (curTab === 'district' && dirty) { buildDistrict(); }
     if (curTab === 'district') { const f = $('fameNow'); if (f && +f.textContent !== fameGain()) buildDistrict(); }
     dirty = false;
@@ -1216,6 +1376,7 @@ window.addEventListener('keydown', e => {
   if (e.key !== ' ' || e.repeat || !$('modal').classList.contains('hidden')) return;
   if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow'))) return;
   e.preventDefault();
+  if (lantern.active) { catchLantern(); return; }
   const i = critic.active ? critic.stall : S.stalls.findIndex(s => s.n > 0 && !s.cook);
   if (i >= 0) { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); }
 });

@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Neon Yatai</title>
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <canvas id="street" aria-label="Night street with your food stalls"></canvas>
@@ -30,8 +30,9 @@
 <aside id="panel">
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="stalls" role="tab">Stalls</button>
-    <button class="tab" data-tab="upgrades" role="tab">Neon Signs <b id="upDot" class="dot hidden"></b></button>
-    <button class="tab" data-tab="district" role="tab">District</button>
+    <button class="tab" data-tab="upgrades" role="tab">Signs <b id="upDot" class="dot hidden"></b></button>
+    <button class="tab" data-tab="district" role="tab">District <b id="perkDot" class="dot hidden"></b></button>
+    <button class="tab" data-tab="trophies" role="tab">Trophies</button>
   </nav>
   <div class="buyrow" id="buyrow">
     <span>Buy</span>
@@ -43,6 +44,7 @@
   <div id="tab-stalls" class="tabbody"></div>
   <div id="tab-upgrades" class="tabbody hidden"></div>
   <div id="tab-district" class="tabbody hidden"></div>
+  <div id="tab-trophies" class="tabbody hidden"></div>
 </aside>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
@@ -58,6 +60,6 @@
 <div id="hand" class="hand hidden" aria-hidden="true">👆</div>
 
 <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
-<script src="game.js?v=21"></script>
+<script src="game.js?v=22"></script>
 </body>
 </html>
