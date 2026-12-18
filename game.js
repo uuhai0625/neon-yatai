@@ -98,11 +98,11 @@ let artPending = 0, booted = false;
 function loadArt(name, src) {
   const im = new Image(); artPending++;
   const done = () => { artPending--; if (!artPending) artReady(); };
-  im.onload = () => { ART[name] = im; if (name.startsWith('stall_')) makeGlow(name, im); if (name === 'bg' && bgCanvas) buildBg(); done(); };
+  im.onload = () => { ART[name] = im; if (name.startsWith('stall_')) { makeGlow(name, im); makeDark(name, im); } if (name === 'cust_a' || name === 'cust_b') makeTints(name, im); if (name === 'bg' && bgCanvas) buildBg(); done(); };
   im.onerror = done;
   im.src = src;
 }
-function artReady() { if (TRAILER) return; try { if (SDK && SDK.game) SDK.game.loadingStop(); } catch (e) {} booted = true; gpSync(); }
+function artReady() { const ld = document.getElementById('loader'); if (ld) { ld.classList.add('done'); setTimeout(() => ld.remove(), 500); } if (TRAILER) return; try { if (SDK && SDK.game) SDK.game.loadingStop(); } catch (e) {} booted = true; gpSync(); }
 // tell CrazyGames when the player is actually playing (not in a dialog, not hidden, not in an ad)
 let gpOn = false, adPlaying = false;
 function gpSync() {
@@ -114,6 +114,18 @@ const artId = s => s.art || s.id;
 loadArt('bg', 'assets/bg_street.webp');
 STALLS.forEach(s => { loadArt('stall_' + artId(s), 'assets/stall_' + artId(s) + '.webp'); loadArt('icon_' + artId(s), 'assets/icon_' + artId(s) + '.webp'); });
 ['cust_a', 'cust_b', 'cust_vip'].forEach(k => loadArt(k, 'assets/' + k + '.webp'));
+const DARK = {}, TINTS = {};
+function makeDark(name, im) { // closed-lot look: the stall itself, shuttered in shadow (no ctx.filter, so it works in every browser)
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d');
+  g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(8,4,20,0.74)'; g.fillRect(0, 0, c.width, c.height);
+  DARK[name] = c;
+}
+function makeTints(name, im) { // the same customer in 3 coat colours, so two of them never look like clones
+  TINTS[name] = [im, ...['rgba(47,243,255,0.26)', 'rgba(255,120,60,0.2)'].map(col => {
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d');
+    g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); return c;
+  })];
+}
 const GLOW = {};
 function makeGlow(name, im) {
   // soft colored halo behind a cut-out cart (neon light that the cut-out lost)
@@ -321,7 +333,7 @@ const GOALS = [
   { t: 'Tap the Ramen Cart to cook', c: s => [Math.min(s.stats.taps, 1), 1], r: 5 },
   { t: 'Own 5 Ramen Carts', c: own(0, 5), r: 10 },
   { t: 'Own 10 Ramen Carts — cooks 2x faster!', c: own(0, 10), r: 30 },
-  { t: 'Open the Yakitori Grill (tap the empty lot)', c: own(1, 1), r: 40 },
+  { t: 'Open the Yakitori Grill (tap the dark stall)', c: own(1, 1), r: 40 },
   { t: 'Hire a Ramen cook (¥1K) — cooks while you’re away', c: s => [s.stalls[0].cook ? 1 : Math.min(0.99, s.money / cookCost(0)), 1], r: 100 },
   { t: 'Tap fast for a x1.40 combo', c: s => [Math.min(s.stats.bestCombo, 20), 20], r: 200 },
   { t: 'Own 25 Ramen Carts', c: own(0, 25), r: 300 },
@@ -648,16 +660,16 @@ function step(dt) {
   const paused = !TRAILER && !document.getElementById('modal').classList.contains('hidden');
   if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
   else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
-  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER) spawnCritic();
+  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && introFlags().extras) spawnCritic();
   if (lantern.active) {
     if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
   } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
-  else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER) spawnLantern();
+  else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER && introFlags().extras) spawnLantern();
   if (TRAILER) return;
   if (paused) { dish.next = Math.max(dish.next, perfNow() + 3e3); cat.next = Math.max(cat.next, perfNow() + 5e3); return; }
-  if (perfNow() > dish.next && S.stats.taps > 3) dropDish();
+  if (perfNow() > dish.next && S.stats.taps > 3 && introFlags().extras) dropDish();
   if (cat.active) { cat.t += dt; if (cat.t > 14 || S.stalls[cat.stall].n <= 0) { cat.active = false; } }
-  else if (perfNow() > cat.next && S.stats.taps > 3) spawnCat();
+  else if (perfNow() > cat.next && S.stats.taps > 3 && introFlags().extras) spawnCat();
   if (lastInput !== zenMark) { zenMark = lastInput; zenT = 0; }
   if (S.stats.taps > 3 && !document.hidden) { zenT += dt; if (zenT >= 300) secret('zen'); }
   if (isNight) { nightT += dt; if (nightT >= 30) secret('night'); }
@@ -760,7 +772,7 @@ function buildBg() {
 const UI = { portrait: false, goalTop: 0, money: { x: 0, y: 0 } };
 function measureUi() {
   UI.portrait = !TRAILER && area.w === W && panelEl.getBoundingClientRect().top > 10;
-  UI.goalTop = goalEl.getBoundingClientRect().top;
+  UI.goalTop = goalEl.classList.contains('hidden') ? area.y + area.h : goalEl.getBoundingClientRect().top;
   const m = document.getElementById('money').getBoundingClientRect(); UI.money = { x: m.left + m.width / 2, y: m.top + m.height / 2 };
 }
 function slotTarget(i) {
@@ -770,7 +782,7 @@ function slotTarget(i) {
   let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, UI.goalTop - 34);
   const top = y + (portrait ? 60 : 90);
   const usable = Math.max(80, bottom - top);
-  const lot = nextLot();
+  const lot = lotShown() ? nextLot() : -1;
   let v = 0; S.stalls.forEach((st, k) => { if (st.n > 0 || k === lot) v = Math.max(v, k + 1); });
   v = Math.max(1, v);
   const frontN = Math.min(v, 4), backN = Math.max(0, v - 4);
@@ -799,8 +811,11 @@ window.addEventListener('resize', () => smooth.fill(null));
 // customers
 let custSeq = 0;
 function newCustomer(i, slot, vip = false) {
-  const kind = vip ? 'cust_vip' : (Math.random() < 0.5 ? 'cust_a' : 'cust_b');
-  return { i, slot, vip, kind, flip: Math.random() < 0.5, a: 0, leaving: false, happy: false, t: 0, dx: 0, dy: 0, hop: 0, id: custSeq++,
+  const near = queues[i].filter(c => !c.leaving && !c.vip), na = near.filter(c => c.kind === 'cust_a').length, nb = near.length - na;
+  const kind = vip ? 'cust_vip' : na === nb ? (Math.random() < 0.5 ? 'cust_a' : 'cust_b') : na < nb ? 'cust_a' : 'cust_b';
+  const taken = near.filter(c => c.kind === kind).map(c => c.v), free = [0, 1, 2].filter(k => !taken.includes(k));
+  const v = free.length ? free[Math.floor(Math.random() * free.length)] : Math.floor(Math.random() * 3);
+  return { i, slot, vip, kind, v, sc: 0.92 + Math.random() * 0.12, flip: Math.random() < 0.5, a: 0, leaving: false, happy: false, t: 0, dx: 0, dy: 0, hop: 0, id: custSeq++,
     tint: ['#ff3fa4', '#2ff3ff', '#ffd35a', '#9b5cff', '#5cff8a'][Math.floor(Math.random() * 5)] };
 }
 function leaveCustomer(c, happy) {
@@ -843,8 +858,8 @@ function updateCustomers(dt) {
 }
 const SLOT_X = [0, -0.3, 0.3, 0.42];
 function drawCustomer(c, r) {
-  const im = ART[c.kind];
-  const ch = r.h * (c.vip ? 0.56 : 0.5), cx = r.x + r.w * (0.5 + SLOT_X[c.slot] * 0.9) + c.dx, base = r.y + r.h * 1.04 + c.dy - c.hop * 10;
+  const im = (TINTS[c.kind] && TINTS[c.kind][c.v]) || ART[c.kind];
+  const ch = r.h * (c.vip ? 0.56 : 0.5 * (c.sc || 1)), cx = r.x + r.w * (0.5 + SLOT_X[c.slot] * 0.9) + c.dx, base = r.y + r.h * 1.04 + c.dy - c.hop * 10;
   ctx.save(); ctx.globalAlpha = c.a;
   // shadow on the wet street
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx, r.y + r.h * 1.04 + c.dy, ch * 0.22, ch * 0.05, 0, 0, 7); ctx.fill();
@@ -919,7 +934,7 @@ function drawStall(i, t) {
   ctx.fillStyle = 'rgba(8,4,16,0.8)'; roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.fill();
   ctx.save(); roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.clip();
   ctx.fillStyle = s.color; ctx.globalAlpha = 0.85; ctx.fillRect(fx.cx - bw / 2, by, bw * p, 18); ctx.restore();
-  ctx.font = '800 12px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.font = '800 13px system-ui, sans-serif'; ctx.fillStyle = '#fff';
   ctx.fillText((st.cook ? 'AUTO · ' : '') + 'x' + st.n, fx.cx, by + 9.5);
   ctx.restore();
 }
@@ -940,10 +955,13 @@ function signSprite(i, fs) { // neon sign plate drawn once per size (shadowBlur 
 function drawTapHint(i, t) { // drawn after the customers so nobody stands in front of it
   const st = S.stalls[i], fx = stallFx[i], r = fx.box; if (!r) return;
   if (!st.run && !st.cook) {
-    const a = 0.6 + Math.sin(t * 6) * 0.4, fs = Math.round(r.w * 0.1), y = r.y + r.h * 0.3;
+    const first = S.stats.taps === 0 && S.district === 1, txt = first ? 'TAP TO COOK' : 'TAP!';
+    const a = 0.8 + Math.sin(t * 6) * 0.2, fs = Math.max(16, Math.round(r.w * (first ? 0.085 : 0.1))), y = r.y + r.h * 0.3;
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
-    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,20,0,' + a * 0.8 + ')'; ctx.strokeText('TAP!', fx.cx, y);
-    ctx.fillStyle = 'rgba(255,225,120,' + a + ')'; ctx.fillText('TAP!', fx.cx, y); ctx.restore();
+    const tw = ctx.measureText(txt).width + fs * 1.2;
+    ctx.fillStyle = 'rgba(20,8,0,' + 0.7 * a + ')'; roundRect(fx.cx - tw / 2, y - fs * 0.85, tw, fs * 1.7, fs * 0.85); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,211,90,' + a + ')'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,225,120,' + a + ')'; ctx.fillText(txt, fx.cx, y + 1); ctx.restore();
   }
   if (fx.ring > 0) {
     ctx.strokeStyle = 'rgba(255,225,120,' + fx.ring + ')'; ctx.lineWidth = 3;
@@ -966,10 +984,24 @@ function drawCartShape(s, t, i, w, h) {
   ctx.fillStyle = '#fff3d6'; ctx.shadowColor = '#ffd08a'; ctx.shadowBlur = 14; ctx.beginPath(); ctx.ellipse(w * 0.96 + Math.sin(t * 1.6 + i) * 2, h * 0.34, w * 0.05, h * 0.06, 0, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
 }
 function drawLot(i, t) {
-  // the next empty lot: dashed outline, price, glows when affordable
+  // the next lot: the stall in shadow with a price plate (dashed box only if the art is missing); glows when affordable
   const s = STALLS[i], r = slotRect(i), fx = stallFx[i];
   fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y;
   const c = costFor(i, 1), ok = S.money >= c, a = ok ? 0.75 + Math.sin(t * 5) * 0.25 : 0.55;
+  const dk = DARK['stall_' + artId(s)];
+  if (dk) {
+    const ih = r.h, iw = ih * dk.width / dk.height;
+    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(fx.cx, r.y + r.h * 0.97, r.w * 0.45, r.h * 0.05, 0, 0, 7); ctx.fill();
+    ctx.drawImage(dk, fx.cx - iw / 2, r.y, iw, ih);
+    const fs = Math.max(13, Math.round(r.w * 0.075)), py = r.y + r.h * 0.6;
+    ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const l1 = 'OPEN ' + s.name.split(' ')[0].toUpperCase(), l2 = yen(c), pw = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + fs * 1.4, ph = fs * 2.9;
+    ctx.fillStyle = 'rgba(10,5,22,0.82)'; roundRect(fx.cx - pw / 2, py - ph / 2, pw, ph, fs * 0.5); ctx.fill();
+    ctx.lineWidth = ok ? 3 : 1.5; ctx.strokeStyle = ok ? 'rgba(120,255,170,' + a + ')' : 'rgba(200,190,230,0.45)'; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillText(l1, fx.cx, py - fs * 0.62);
+    ctx.fillStyle = ok ? '#7dffb0' : '#cbbfe6'; ctx.fillText(l2, fx.cx, py + fs * 0.68);
+    ctx.restore(); return;
+  }
   const bx = r.x + r.w * 0.08, bw = r.w * 0.84, byy = r.y + r.h * 0.3, bh = r.h * 0.66;
   ctx.save();
   ctx.fillStyle = 'rgba(10,5,22,0.55)'; roundRect(bx, byy, bw, bh, 14); ctx.fill();
@@ -1035,7 +1067,7 @@ function render(dt, t) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
   updateCustomers(dt);
-  const lot = nextLot();
+  const lot = lotShown() ? nextLot() : -1;
   // back row then front row; each stall with its customers
   for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) {
     if (S.stalls[i].n > 0) {
@@ -1072,7 +1104,7 @@ function render(dt, t) {
   ctx.globalAlpha = 1;
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
-  ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '700 12px system-ui, sans-serif'; ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
   ctx.restore();
 }
@@ -1216,7 +1248,7 @@ function buildStallRows() {
     el.innerHTML = '<div class="ic"><img alt="" src="assets/icon_' + artId(s) + '.webp" onerror="this.replaceWith(document.createTextNode(\'' + s.icon + '\'))"><span class="n"></span></div>' +
       '<div class="nm"><span>' + s.name + ' <em>' + s.sub + '</em></span><small class="ti"></small></div>' +
       '<div class="acts"><button class="buy"></button><button class="cook"></button></div>' +
-      '<div><div class="pg"><i></i><span class="pv"></span></div><div class="tag"></div></div>';
+      '<div class="pw"><div class="pg"><i></i><span class="pv"></span></div><div class="tag"></div></div>';
     el.addEventListener('click', () => { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); });
     el.addEventListener('keydown', e => { if (e.target !== el) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); } });
     const buy = el.querySelector('.buy'), cook = el.querySelector('.cook');
@@ -1229,6 +1261,7 @@ function buildStallRows() {
 function setText(el, v) { if (el.textContent !== v) el.textContent = v; }
 function updateStreetTag() {
   const el = $('streetTag'); if (!el) return;
+  if (!introFlags().tabs) { setText(el, ''); return; }
   const lv = streetLevel(), nx = STREET_AT[lv], open = S.stalls.filter(s => s.n > 0).length, low = Math.min(...S.stalls.map(s => s.n));
   const bonus = lv ? 'STREET BONUS x' + Math.pow(2, lv) + ' · ' : '';
   setText(el, !nx ? bonus + 'All street milestones done!' : open < STALLS.length ? bonus + 'Own ' + nx + ' of all 8 stalls → all profit x2 (' + open + '/8 open)' : bonus + 'Every stall to ' + nx + ' → all profit x2 (lowest ' + low + '/' + nx + ')');
@@ -1238,7 +1271,7 @@ function updateStallRows() {
   const gm = globalMult();
   STALLS.forEach((s, i) => {
     const r = rows[i], st = S.stalls[i];
-    const visible = i === 0 || S.stalls[i - 1].n > 0 || st.n > 0;
+    const visible = st.n > 0 || ((i === 0 || S.stalls[i - 1].n > 0) && lotShown());
     r.el.classList.toggle('hidden', !visible);
     if (!visible) return;
     r.el.classList.toggle('locked', st.n === 0);
@@ -1365,6 +1398,26 @@ $('goalClaim').addEventListener('click', () => {
   S.goal++; sfx.claim(); save(); lastInput = perfNow();
 });
 
+// first minute: one thing at a time. Fresh players start with only the Ramen Cart; the panel, goal card,
+// next lot, Daily and the random events come in as the first goals are done. Later districts see everything.
+function introFlags() {
+  const vet = TRAILER || S.district > 1 || S.goal >= 6;
+  return { goal: vet || S.stats.taps > 0, panel: vet || S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet || S.goal >= 5 };
+}
+const lotShown = () => introFlags().lot;
+let introKey = '';
+function applyIntro() {
+  if (TRAILER) return;
+  const f = introFlags(), key = [f.goal, f.panel, f.lot, f.extras, f.tabs].join();
+  if (key === introKey) return; introKey = key;
+  if (!f.tabs && curTab !== 'stalls') document.querySelector('.tab[data-tab="stalls"]').click();
+  document.body.classList.toggle('nopanel', !f.panel);
+  goalEl.classList.toggle('hidden', !f.goal);
+  $('btnDaily').classList.toggle('hidden', !f.extras);
+  document.querySelector('.tabs').classList.toggle('hidden', !f.tabs);
+  $('buyrow').classList.toggle('hidden', !f.tabs || curTab !== 'stalls');
+  resize();
+}
 // first-minute guide: a pointing hand on the next thing to do
 const hand = $('hand');
 function guideTarget() {
@@ -1485,6 +1538,7 @@ function frame(now) {
   uiAcc += dt; saveAcc += dt;
   if (toastT > 0) { toastT -= dt; toastAge += dt; if (toastQ.length && toastAge >= 1.6) showToast(toastQ.shift()); else if (toastT <= 0) $('toast').classList.add('hidden'); }
   if (bump > 0) { moneyEl.style.transform = 'scale(' + (1 + bump * 0.12) + ')'; bump = Math.max(0, bump - dt * 5); if (!bump) moneyEl.style.transform = ''; }
+  if (uiAcc > 0.1) applyIntro();
   updateHand();
   if (uiAcc > 0.1) {
     uiAcc = 0;
@@ -1505,7 +1559,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', save);
 document.addEventListener('pointerdown', () => { lastInput = perfNow(); }, true);
 window.addEventListener('resize', resize);
-if (window.ResizeObserver) new ResizeObserver(() => measureUi()).observe(document.getElementById('top'));
+if (window.ResizeObserver) { const ro = new ResizeObserver(() => measureUi()); ro.observe(document.getElementById('top')); ro.observe(goalEl); } // the goal card grows when Claim shows
 // Space = tap the stall that needs it (VIP first). Arrow/space never scroll the page around the game.
 window.addEventListener('keydown', e => {
   if (e.key && e.key.length === 1 && /[a-z]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1533,6 +1587,7 @@ buildStallRows();
 document.querySelectorAll('.bm').forEach(x => x.classList.toggle('active', x.dataset.m === S.buyMode));
 soundLabels();
 resize();
+applyIntro();
 const isNewDay = checkNewDay();
 if (TRAILER) runTrailer(); else offlineCatchUp();
 if (isNewDay && S.stats.cycles > 0 && $('modal').classList.contains('hidden')) toast('New day! Fresh Daily Goals are up.');
