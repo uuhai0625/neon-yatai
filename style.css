@@ -52,6 +52,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--pink); box-shadow: 0 0 6px var(--pink); vertical-align: middle; }
 
 #goal {
+  min-height: 84px; box-sizing: border-box;
   position: fixed; left: 12px; bottom: 12px; width: min(420px, calc(100vw - var(--panelW) - 24px));
   background: var(--card); border: 1px solid rgba(47, 243, 255, 0.45); border-radius: 12px; padding: 8px 10px;
   box-shadow: 0 0 18px rgba(47, 243, 255, 0.18);
@@ -140,9 +141,9 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .dtask .claim { margin-top: 4px; }
 .dtask.done { opacity: 0.5; }
 .toast { pointer-events: none;
-  position: fixed; left: calc((100vw - var(--panelW)) / 2); top: 100px; transform: translateX(-50%);
+  position: fixed; left: auto; right: calc(var(--panelW) + 12px); top: 56px; transform: none;
   background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 16px; border-radius: 16px; z-index: 5;
-  width: max-content; max-width: min(520px, calc(100vw - var(--panelW) - 24px)); text-align: center;
+  width: max-content; max-width: min(400px, calc(100vw - var(--panelW) - 24px)); text-align: center;
 }
 
 /* Portrait / narrow: panel at the bottom */
@@ -150,13 +151,16 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
   :root { --panelW: 0px; }
   #panel { left: 0; top: 52%; width: auto; border-left: 0; border-top: 1px solid rgba(255, 63, 164, 0.35); }
   #goal { bottom: calc(48% + 8px); width: calc(100vw - 24px); }
-  .toast { left: 0; right: 0; margin: 0 auto; transform: none; max-width: calc(100vw - 24px); }
+  .toast { left: 0; right: 0; margin: 0 auto; top: 100px; transform: none; max-width: calc(100vw - 24px); }
   #top .combo, #top .boost { top: 54px; min-width: 0; }
 }
 
 /* first minutes: buy and hire right under each stall */
-.scard { position: fixed; left: 0; top: 0; z-index: 4; display: flex; gap: 6px; will-change: transform; }
-.scard button { min-width: 0; min-height: 34px; padding: 6px 12px; font-size: 15px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+.scard { position: fixed; left: 0; top: 0; z-index: 4; display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 12px; background: rgba(8, 4, 16, 0.55); will-change: transform; }
+.scard .sn { color: #fff; font-weight: 800; font-size: 14px; padding: 0 4px; }
+.scard .sn:empty { display: none; }
+.scard button { min-width: 0; min-height: 40px; padding: 6px 12px; font-size: 15px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+@media (max-aspect-ratio: 1/1) { .scard { flex-direction: column; align-items: stretch; gap: 4px; } .scard .sn { text-align: center; } }
 .scard .buy:not(.ok) { background: rgba(40, 22, 66, 0.92); }
 .scard .cook:not(.ok) { background: rgba(18, 40, 52, 0.92); }
 /* first minute: no side panel until the first goal is claimed */
