@@ -147,7 +147,7 @@ function freshState() {
     money: 0, runEarned: 0, allEarned: 0, fame: 0, district: 1,
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
-    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0 },
+    stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0, hashigo: 0 },
     perks: [], perkOffer: null, perkPend: 0, ach: [], dishes: [], flags: {},
     daily: null, streak: 0, lastDay: '',
     boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
@@ -414,6 +414,8 @@ const ACHS = [
   { id: 'cooks', name: 'Head Chef', t: 'Hire all 8 cooks', c: () => S.stalls.every(s => s.cook) },
   ...[[1, 'First Review'], [10, 'Critics\u2019 Darling'], [50, 'Five-Star Rain'], [200, 'Hall of Fame Critic']]
     .map(([v, n]) => ({ id: 'vip' + v, name: n, t: 'Serve ' + v + ' VIP critic' + (v > 1 ? 's' : ''), c: () => S.stats.critics >= v })),
+  ...[[1, 'Shime Ramen'], [10, 'Bar-Hop Regular'], [50, 'Night Crawler']]
+    .map(([v, n]) => ({ id: 'hop' + v, name: n, t: 'Walk ' + v + ' night-out regular' + (v > 1 ? 's' : '') + ' to the closing ramen', c: () => (S.stats.hashigo || 0) >= v })),
   ...[[1, 'Lucky Light'], [10, 'Lantern Chaser'], [50, 'Lantern Collector']]
     .map(([v, n]) => ({ id: 'lan' + v, name: n, t: 'Catch ' + v + ' golden lantern' + (v > 1 ? 's' : ''), c: () => S.stats.lanterns >= v })),
   { id: 'combo25', name: 'Hot Hands', t: 'Reach a x1.50 combo', c: () => S.stats.bestCombo >= 25 },
@@ -502,6 +504,106 @@ function missCritic() {
   unstepAside(critic.stall);
 }
 function unstepAside(i) { if (i >= 0) queues[i].forEach(x => { if (x.slot === 3) x.slot = queues[i].some(y => y !== x && !y.leaving && y.slot === 0) ? 3 : 0; }); }
+// ---------- Hashigo: a night-out regular who hops from stall to stall and always ends with ramen ----------
+const HOP_TAPS = 3, HOP_TIME = 10;
+const hop = { active: false, route: [], k: 0, need: 0, left: 0, cust: null, walk: null, next: perfNow() + 20e3 };
+const nextHop = () => perfNow() + 45e3 + Math.random() * 40e3;
+function spawnHop() {
+  const others = S.stalls.map((s, i) => s.n > 0 && i !== 0 ? i : -1).filter(i => i >= 0);
+  if (!others.length || S.stalls[0].n <= 0) { hop.next = perfNow() + 10e3; return; }
+  for (let k = others.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [others[k], others[j]] = [others[j], others[k]]; }
+  hop.route = [...others.slice(0, 2), 0]; hop.k = 0; hop.active = true;
+  hopArrive();
+  if (secret('hopIntro')) toast('A night-out regular! Tap his stall 3 times — he hops down the street and ends with ramen', true);
+}
+function hopArrive() {
+  const i = hop.route[hop.k], q = queues[i];
+  hop.need = HOP_TAPS; hop.left = HOP_TIME; hop.walk = null;
+  const c = newCustomer(i, 0); c.hashigo = true; c.kind = 'cust_a'; c.flip = false;
+  q.forEach(x => { if (x.slot === 0 && !x.leaving) x.slot = 3; });
+  q.unshift(c); hop.cust = c;
+}
+function serveHop() {
+  const i = hop.route[hop.k], fx = stallFx[i], last = hop.k === hop.route.length - 1;
+  const c = hop.cust; hop.cust = null;
+  if (c) { const k = queues[i].indexOf(c); if (k >= 0) queues[i].splice(k, 1); }
+  unstepAside(i);
+  if (!last) {
+    const v = Math.max(5, baseIncome() * 3); earn(v);
+    if (fx.box) floatText('+' + yen(v), fx.cx, fx.ftop, '#2ff3ff', 1.1);
+    sfx.buy();
+    const a = stallFx[i].box, b = stallFx[hop.route[hop.k + 1]].box;
+    hop.k++; hop.need = 0;
+    if (a && b) hop.walk = { x0: a.x + a.w / 2, x1: b.x + b.w / 2, y0: a.y + a.h * 1.04, y1: b.y + b.h * 1.04, h: Math.min(a.h, b.h) * 0.5, t: 0, dur: Math.min(1.6, 0.5 + Math.abs(b.x - a.x) / 500) };
+    else hopArrive();
+    return;
+  }
+  const v = Math.max(100, baseIncome() * 12 * hop.route.length) * (1 + 0.5 * perkLv('vip'));
+  earn(v); S.stats.hashigo = (S.stats.hashigo || 0) + 1;
+  toast('Shime ramen! The night out ends happy: +' + yen(v));
+  if (fx.box) { floatText('+' + yen(v), fx.cx, fx.ftop, '#2ff3ff', 1.6); coinBurst(fx.cx, fx.box.y + fx.box.h * 0.8, 8); }
+  sfx.critic(); if (c) { queues[i].push(c); leaveCustomer(c, true); }
+  hop.active = false; hop.next = nextHop();
+}
+function missHop() {
+  const i = hop.route[hop.k];
+  if (hop.cust) leaveCustomer(hop.cust, false);
+  unstepAside(i); hop.active = false; hop.cust = null; hop.walk = null; hop.next = nextHop();
+}
+function stepHop(dt, paused) {
+  if (paused) { if (!hop.active) hop.next = Math.max(hop.next, perfNow() + 5e3); return; }
+  if (!hop.active) {
+    if (perfNow() > hop.next && !critic.active && S.stats.taps > 3 && !TRAILER && extrasOn() && S.stalls.filter(x => x.n > 0).length >= 2) spawnHop();
+    return;
+  }
+  if (hop.walk) { hop.walk.t += dt; if (hop.walk.t >= hop.walk.dur) hopArrive(); return; }
+  hop.left -= dt; if (hop.left <= 0) missHop();
+}
+function drawHopWalker(t) {
+  const w = hop.walk; if (!w) return;
+  const p = Math.min(1, w.t / w.dur), e = p * p * (3 - 2 * p);
+  const x = w.x0 + (w.x1 - w.x0) * e, y = w.y0 + (w.y1 - w.y0) * e - Math.abs(Math.sin(p * Math.PI * 5)) * 6;
+  const im = (TINTS.cust_a && TINTS.cust_a[1]) || ART.cust_a; if (!im) return;
+  const ch = w.h, cw = ch * im.width / im.height;
+  ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(x, w.y0 + (w.y1 - w.y0) * e, ch * 0.22, ch * 0.05, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(47,243,255,0.2)'; ctx.beginPath(); ctx.ellipse(x, y - ch * 0.5, cw * 0.62, ch * 0.56, 0, 0, 7); ctx.fill();
+  ctx.translate(x, y); if (w.x1 < w.x0) ctx.scale(-1, 1); ctx.drawImage(im, -cw / 2, -ch, cw, ch); ctx.restore();
+}
+function drawHopBadge(i, t) { // replaces the stall's TAP! hint while he waits here
+  const fx = stallFx[i], r = fx.box; if (!r) return;
+  const fs = Math.max(16, Math.round(r.w * 0.095)), y = r.y + r.h * 0.3, a = 0.85 + Math.sin(t * 8) * 0.15;
+  const dots = '●'.repeat(HOP_TAPS - hop.need) + '○'.repeat(hop.need), txt = r.w < 140 ? dots : 'HOP ' + (hop.k + 1) + '/' + hop.route.length + '  ' + dots; // small stalls: dots only
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
+  const tw = ctx.measureText(txt).width + fs * 1.2, x0 = fx.cx - tw / 2, h = fs * 1.7;
+  ctx.fillStyle = 'rgba(0,14,22,0.88)'; roundRect(x0, y - h / 2, tw, h, h / 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(47,243,255,' + a + ')'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = '#2ff3ff'; ctx.fillText(txt, fx.cx, y + 1);
+  const bw = tw - h * 0.6; // time left
+  ctx.fillStyle = 'rgba(47,243,255,0.25)'; ctx.fillRect(fx.cx - bw / 2, y + h / 2 + 3, bw, 4);
+  ctx.fillStyle = '#2ff3ff'; ctx.fillRect(fx.cx - bw / 2, y + h / 2 + 3, bw * Math.max(0, hop.left / HOP_TIME), 4);
+  ctx.restore();
+}
+function drawHopPath(t) { // glowing footsteps on the wet street to the next stops; a ring where the night ends
+  if (!hop.active) return;
+  const pts = [];
+  if (hop.walk) { const w = hop.walk, p = Math.min(1, w.t / w.dur), e = p * p * (3 - 2 * p); pts.push([w.x0 + (w.x1 - w.x0) * e, w.y0 + (w.y1 - w.y0) * e - 8]); }
+  for (let k = hop.k; k < hop.route.length; k++) { const r = stallFx[hop.route[k]].box; if (r) pts.push([r.x + r.w / 2, r.y + r.h * 1.04 - 8]); }
+  ctx.save(); ctx.fillStyle = '#2ff3ff'; ctx.shadowColor = '#2ff3ff'; ctx.shadowBlur = 8;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [x0, y0] = pts[k], [x1, y1] = pts[k + 1], d = Math.hypot(x1 - x0, y1 - y0), n = Math.max(2, Math.floor(d / 22));
+    for (let j = 1; j < n; j++) {
+      const p = j / n; ctx.globalAlpha = 0.45 + 0.45 * Math.max(0, Math.sin(j * 0.9 - t * 6));
+      ctx.beginPath(); ctx.ellipse(x0 + (x1 - x0) * p, y0 + (y1 - y0) * p + (j % 2 ? 3 : -3), 6, 3, 0, 0, 7); ctx.fill();
+    }
+  }
+  const last = stallFx[hop.route[hop.route.length - 1]].box;
+  if (last && (hop.k < hop.route.length - 1 || hop.walk)) {
+    const cx = last.x + last.w / 2, cy = last.y + last.h * 1.04 - 8;
+    ctx.globalAlpha = 0.5 + Math.sin(t * 4) * 0.25; ctx.strokeStyle = '#2ff3ff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(cx, cy, last.w * 0.22, last.w * 0.05, 0, 0, 7); ctx.stroke();
+  }
+  ctx.restore();
+}
 // ---------- Golden lantern: floats across the sky now and then; tap it for a surprise ----------
 const lantern = { active: false, x: 0, y: 0, y0: 0, vx: 0, t: 0, life: 11, next: perfNow() + 45e3, frenzyUntil: 0, speedUntil: 0 };
 const nextLantern = () => perfNow() + (120e3 + Math.random() * 180e3) / (1 + perkLv('lantern'));
@@ -570,6 +672,7 @@ function resetRuntime() { // things that live outside the save
   cat.active = false; dish.next = nextDish(); comboMaxT = 0; keyBuf = ''; signTaps = 0; zenT = 0;
   lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.rainbowUntil = 0; lantern.next = nextLantern();
   critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
+  hop.active = false; hop.cust = null; hop.walk = null; hop.next = perfNow() + 20e3;
   combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null); stallFx.forEach(f => f.box = null);
 }
 
@@ -591,6 +694,10 @@ function tapStall(i, x, y) {
   if (critic.active && critic.stall === i) {
     critic.need--; if (critic.cust) critic.cust.hop = 1;
     if (critic.need <= 0) serveCritic();
+  }
+  if (hop.active && !hop.walk && hop.route[hop.k] === i) {
+    hop.need--; if (hop.cust) hop.cust.hop = 1;
+    if (hop.need <= 0) serveHop();
   }
 }
 function buyStall(i) {
@@ -669,7 +776,8 @@ function step(dt) {
   const paused = !TRAILER && !document.getElementById('modal').classList.contains('hidden');
   if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
   else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
-  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && extrasOn()) spawnCritic();
+  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && extrasOn() && !hop.active) spawnCritic();
+  if (!TRAILER) stepHop(dt, paused);
   if (lantern.active) {
     if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
   } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
@@ -840,7 +948,7 @@ function served(i, v) {
   if (now - fx.lastFloat > 380 && fx.box) {
     floatText('+' + yen(fx.acc), fx.cx, fx.ftop, STALLS[i].color); fx.acc = 0; fx.lastFloat = now;
     // the customer at the counter takes the food and leaves
-    const q = queues[i], c = q.find(x => !x.leaving && !x.vip && x.a > 0.6);
+    const q = queues[i], c = q.find(x => !x.leaving && !x.vip && !x.hashigo && x.a > 0.6);
     if (c) leaveCustomer(c, true);
   }
   if (now - fx.lastCash > 160) { fx.lastCash = now; sfx.cash(); }
@@ -857,7 +965,7 @@ function updateCustomers(dt) {
     if (st.n <= 0) return;
     const fx = stallFx[i];
     const want = st.run || st.cook ? 3 : 2;
-    const waiting = q.filter(c => !c.leaving && !c.vip);
+    const waiting = q.filter(c => !c.leaving && !c.vip && !c.hashigo);
     fx.spawn -= dt;
     if (waiting.length < want && fx.spawn <= 0) {
       const used = new Set(q.filter(c => !c.leaving).map(c => c.slot));
@@ -877,6 +985,7 @@ function drawCustomer(c, r) {
   if (im) {
     const cw = ch * im.width / im.height;
     ctx.translate(cx, base); if (c.flip) ctx.scale(-1, 1);
+    if (c.hashigo) { ctx.fillStyle = 'rgba(47,243,255,0.12)'; ctx.beginPath(); ctx.ellipse(0, -ch * 0.5, cw * 0.62, ch * 0.56, 0, 0, 7); ctx.fill(); }
     if (c.vip) { ctx.fillStyle = 'rgba(255,211,90,0.22)'; ctx.beginPath(); ctx.ellipse(0, -ch * 0.5, cw * 0.62, ch * 0.56, 0, 0, 7); ctx.fill(); }
     ctx.drawImage(im, -cw / 2, -ch, cw, ch);
   } else {
@@ -936,7 +1045,7 @@ function drawStall(i, t) {
   // floating neon sign
   const fs = Math.max(12, Math.round(r.w * 0.11));
   const sg = signSprite(i, fs), sy = r.y - fs * 0.2 + Math.sin(t * 1.5 + i) * 2;
-  ctx.globalAlpha = Math.sin(t * 13 + i * 3) > 0.985 ? 0.45 : 1;
+  ctx.globalAlpha = Math.sin(t * 13 + i * 3) > 0.985 && Math.sin(t * 0.6 + i * 2) > 0.7 ? 0.45 : 1; // a rare neon flicker, not a dim sign
   ctx.drawImage(sg.c, fx.cx - sg.w / 2, sy - sg.h / 2, sg.w, sg.h); ctx.globalAlpha = 1;
   fx.ftop = r.y - fs * 1.2 - 8; // floating words start above the sign, never on it
   const tw0 = sg.w - 32, th0 = fs * 1.44;
@@ -977,7 +1086,7 @@ function signSprite(i, fs) { // neon sign plate drawn once per size (shadowBlur 
 }
 function drawTapHint(i, t) { // drawn after the customers so nobody stands in front of it
   const st = S.stalls[i], fx = stallFx[i], r = fx.box; if (!r) return;
-  if (!st.run && !st.cook) {
+  if (!st.run && !st.cook && !(hop.active && !hop.walk && hop.route[hop.k] === i)) {
     const first = S.stats.taps === 0 && S.district === 1, txt = first ? 'TAP TO COOK' : 'TAP!';
     const a = 0.8 + Math.sin(t * 6) * 0.2, fs = Math.max(16, Math.round(r.w * (first ? 0.085 : 0.1))), y = r.y + r.h * 0.3;
     ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '900 ' + fs + 'px system-ui, sans-serif';
@@ -1115,14 +1224,17 @@ function render(dt, t) {
     if (S.stalls[i].n > 0) {
       drawStall(i, t);
       const r = stallFx[i].box;
-      for (const c of queues[i]) if (!c.vip) drawCustomer(c, r);
-      for (const c of queues[i]) if (c.vip) drawCustomer(c, r);
+      for (const c of queues[i]) if (!c.vip && !c.hashigo) drawCustomer(c, r);
+      for (const c of queues[i]) if (c.vip || c.hashigo) drawCustomer(c, r);
       drawTapHint(i, t);
       if (critic.active && critic.stall === i) drawVipBadge(i, t);
+      if (hop.active && !hop.walk && hop.route[hop.k] === i) drawHopBadge(i, t);
     } else if (i === lot) drawLot(i, t);
     else stallFx[i].box = null;
   }
   if (lotPlate) lotPlate();
+  drawHopPath(t); // on the street in front of the stalls
+  drawHopWalker(t);
   drawParts(dt);
   // rain
   ctx.strokeStyle = 'rgba(190,210,255,0.28)'; ctx.lineWidth = 1; ctx.beginPath();
