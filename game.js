@@ -784,7 +784,7 @@ function slotTarget(i) {
   // only owned stalls + the next lot are on the street; they get bigger when there are few
   const { x, y, w, h } = area;
   const portrait = UI.portrait;
-  let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, UI.goalTop - 34);
+  let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, UI.goalTop - 34) - (streetUiOn() ? 50 : 0);
   const top = y + (portrait ? 60 : 90);
   const usable = Math.max(80, bottom - top);
   const lot = lotShown() ? nextLot() : -1;
@@ -1266,6 +1266,35 @@ function buildStallRows() {
     rows.push({ el, n: el.querySelector('.n'), ti: el.querySelector('.ti'), buy, cook, bar: el.querySelector('.pg i'), pv: el.querySelector('.pv'), tag: el.querySelector('.tag') });
   });
 }
+// street cards: Buy / Hire cook right under each stall, used until the side list appears
+const scards = STALLS.map((s, i) => {
+  const el = document.createElement('div'); el.className = 'scard hidden';
+  el.innerHTML = '<button class="buy" aria-label="Buy one ' + s.name + '"></button><button class="cook hidden" aria-label="Hire a cook for the ' + s.name + '"></button>';
+  const buy = el.children[0], cook = el.children[1];
+  buy.addEventListener('click', () => buyStall(i)); cook.addEventListener('click', () => hireCook(i));
+  document.body.appendChild(el); return { el, buy, cook, x: -1, y: -1 };
+});
+function updateStreetCards() {
+  if (!streetUiOn()) return;
+  STALLS.forEach((s, i) => {
+    const c = scards[i], st = S.stalls[i], fx = stallFx[i];
+    const show = st.n > 0 && !!fx.box;
+    c.el.classList.toggle('hidden', !show); if (!show) return;
+    const cost = costFor(i, 1);
+    setText(c.buy, 'Buy ' + yen(Math.ceil(cost))); c.buy.classList.toggle('ok', S.money >= cost);
+    const showCook = !st.cook && S.goal >= 4;
+    c.cook.classList.toggle('hidden', !showCook);
+    if (showCook) { setText(c.cook, 'Cook ' + yen(cookCost(i))); c.cook.classList.toggle('ok', S.money >= cookCost(i)); }
+  });
+}
+function placeStreetCards() { // every frame, so the cards ride along as stalls slide into place
+  if (!streetUiOn()) return;
+  scards.forEach((c, i) => {
+    const fx = stallFx[i]; if (c.el.classList.contains('hidden') || !fx.box) return;
+    const x = Math.round(fx.cx), y = Math.round(fx.box.y + fx.box.h + 30);
+    if (x !== c.x || y !== c.y) { c.x = x; c.y = y; c.el.style.transform = 'translate(' + x + 'px,' + y + 'px) translateX(-50%)'; }
+  });
+}
 function setText(el, v) { if (el.textContent !== v) el.textContent = v; }
 function updateStreetTag() {
   const el = $('streetTag'); if (!el) return;
@@ -1410,19 +1439,22 @@ $('goalClaim').addEventListener('click', () => {
 // next lot, Daily and the random events come in as the first goals are done. Later districts see everything.
 function introFlags() {
   const vet = TRAILER || S.district > 1 || S.goal >= 6;
-  return { goal: vet || S.stats.taps > 0, panel: vet || S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet || S.goal >= 5 };
+  // the first goals are played on the street itself (buy / hire under each stall); the side list arrives with the guided goals done
+  return { goal: vet || S.stats.taps > 0, panel: vet, street: !vet && S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet };
 }
 const lotShown = () => introFlags().lot;
+const streetUiOn = () => !!(introPrev && introPrev.street);
 const extrasOn = () => !!(introPrev && introPrev.extras); // the applied stage, so timers are spaced out before anything spawns
 let introKey = '', introPrev = null;
 function applyIntro() {
   if (TRAILER) return;
-  const f = introFlags(), key = [f.goal, f.panel, f.lot, f.extras, f.tabs].join();
+  const f = introFlags(), key = [f.goal, f.panel, f.street, f.lot, f.extras, f.tabs].join();
   if (key === introKey) return; introKey = key;
   if (introPrev && !introPrev.extras && f.extras) { // timers ran during the quiet start: space the first VIP, lantern, dish and cat out
     const n = perfNow(); critic.next = n + 8e3; dish.next = n + 30e3; lantern.next = n + 50e3; cat.next = Math.max(cat.next, n + 120e3);
   }
-  const panelChanged = !introPrev || introPrev.panel !== f.panel; introPrev = f;
+  const panelChanged = !introPrev || introPrev.panel !== f.panel || introPrev.street !== f.street; introPrev = f;
+  if (!f.street) scards.forEach(c => c.el.classList.add('hidden'));
   if (!f.tabs && curTab !== 'stalls') document.querySelector('.tab[data-tab="stalls"]').click();
   document.body.classList.toggle('nopanel', !f.panel);
   goalEl.classList.toggle('hidden', !f.goal);
@@ -1447,10 +1479,10 @@ function guideTarget() {
   if (perfNow() - lastInput < 2500) return null; // only when the player hesitates
   if (S.goal === 1 || S.goal === 2) {
     if (S.money < costFor(0, buyAmount(0))) return fx0.box && !S.stalls[0].cook ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
-    const b = rows[0].buy.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+    const b = (streetUiOn() ? scards[0].buy : rows[0].buy).getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
   }
   if (S.goal === 3) { const f = stallFx[1]; if (S.money < costFor(1, 1)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; return f.box ? { x: f.cx, y: f.box.y + f.box.h * 0.6 } : null; }
-  if (S.goal === 4) { if (S.money < cookCost(0)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; const b = rows[0].cook.getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }
+  if (S.goal === 4) { if (S.money < cookCost(0)) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null; const b = (streetUiOn() ? scards[0].cook : rows[0].cook).getBoundingClientRect(); return b.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null; }
   if (S.goal === 5) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
   return null;
 }
@@ -1554,11 +1586,12 @@ function frame(now) {
   if (toastT > 0) { toastT -= dt; toastAge += dt; if (toastQ.length && toastAge >= 1.6) showToast(toastQ.shift()); else if (toastT <= 0) $('toast').classList.add('hidden'); }
   if (bump > 0) { moneyEl.style.transform = 'scale(' + (1 + bump * 0.12) + ')'; bump = Math.max(0, bump - dt * 5); if (!bump) moneyEl.style.transform = ''; }
   if (uiAcc > 0.1) applyIntro();
+  placeStreetCards();
   updateHand();
   if (uiAcc > 0.1) {
     uiAcc = 0;
     if (checkNewDay() && introFlags().extras) toast('New day! Fresh Daily Goals are up.');
-    updateTop(); updateStallRows(); updateGoal(); updateUpgrades(); checkAch();
+    updateTop(); updateStallRows(); updateStreetCards(); updateGoal(); updateUpgrades(); checkAch();
     if (curTab === 'district') { if (dirty) buildDistrict(); else updateDistrictLive(); }
     dirty = false;
   }

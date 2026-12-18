@@ -36,7 +36,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
   color: var(--gold); font-size: 0.85em;
 }
 .topbtns { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
-#top .boost, #top .combo { position: absolute; top: 58px; left: 12px; }
+#top .boost, #top .combo { position: absolute; top: 62px; left: 12px; }
 #boost:not(.hidden) + #combo { left: 150px; }
 .pill.off { opacity: 0.55; }
 #money { display: inline-block; transform-origin: left center; }
@@ -140,7 +140,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 .dtask .claim { margin-top: 4px; }
 .dtask.done { opacity: 0.5; }
 .toast { pointer-events: none;
-  position: fixed; left: calc((100vw - var(--panelW)) / 2); top: 70px; transform: translateX(-50%);
+  position: fixed; left: calc((100vw - var(--panelW)) / 2); top: 100px; transform: translateX(-50%);
   background: var(--card); border: 1px solid var(--gold); color: var(--gold); padding: 8px 16px; border-radius: 16px; z-index: 5;
   width: max-content; max-width: min(520px, calc(100vw - var(--panelW) - 24px)); text-align: center;
 }
@@ -154,6 +154,11 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
   #top .combo, #top .boost { top: 54px; min-width: 0; }
 }
 
+/* first minutes: buy and hire right under each stall */
+.scard { position: fixed; left: 0; top: 0; z-index: 4; display: flex; gap: 6px; will-change: transform; }
+.scard button { min-width: 0; min-height: 34px; padding: 6px 12px; font-size: 15px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
+.scard .buy:not(.ok) { background: rgba(40, 22, 66, 0.92); }
+.scard .cook:not(.ok) { background: rgba(18, 40, 52, 0.92); }
 /* first minute: no side panel until the first goal is claimed */
 body.nopanel { --panelW: 0px; }
 body.nopanel #panel { display: none; }
