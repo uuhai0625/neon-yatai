@@ -89,8 +89,8 @@ const PERKS = [
 
 const SAVE_KEY = 'neonYatai_v1';
 const FAME_BONUS = 0.1;
-const FAME_BASE = 1e9; // Fame = sqrt(earned / base): ~5 Fame around 8-11 min with lanterns/dishes/trophies (panel sim, 12/13)
-const MIN_MOVE = 5;    // moving earlier than this wipes progress for too little
+const FAME_BASE = 5e8; // Fame = sqrt(earned / base)
+const MIN_MOVE = 3;    // first move at ¥4.5B earned (12/19: 5 Fame / ¥25B took hours for players who only follow goals)
 const TAP_SEC = 0.25;  // each tap pushes a stall's cooking forward by this many seconds
 const tapPush = ct => Math.max(TAP_SEC / ct, 0.03) * Math.pow(2, perkLv('tap')); // ...but at least 3% of a cycle, so slow stalls still answer taps
 const COMBO_MAX = 50, COMBO_STEP = 0.02; // combo x1.00 .. x2.00 on all income while you keep tapping
@@ -358,6 +358,8 @@ const GOALS = [
   { t: 'Open the Taiyaki Window', c: own(5, 1), r: 5e6 },
   { t: 'Own 10 Gyoza Stalls — cooks 2x faster!', c: own(4, 10), r: 20e6 },
   { t: 'Hire a Gyoza cook', c: hired(4), r: 60e6 },
+  { t: 'Buy Street Lanterns (all profit x2)', c: s => [s.ups.includes('all_1') ? 1 : 0, 1], r: 100e6 },
+  { t: 'Own 25 Gyoza Stalls — cooks 2x faster!', c: own(4, 25), r: 300e6 },
   { t: 'Reach ' + MIN_MOVE + ' Fame, then Move District (District tab)', c: s => [s.district > 1 ? MIN_MOVE : Math.min(MIN_MOVE, fameGain()), MIN_MOVE], r: 0 },
 ];
 function endlessGoal(k) {
@@ -520,14 +522,14 @@ function catchLantern() {
   if (lantern.rainbow) {
     lantern.rainbowUntil = perfNow() + 7e3; lantern.frenzyUntil = 0; secret('rainbow');
     ['#ff3fa4', '#ffa02e', '#ffd23a', '#7be36b', '#2ff3ff', '#a36bff'].forEach(c => sparks(x, y, c, 8));
-    floatText('RAINBOW x77', area.x + area.w / 2, area.y + 120, '#ffffff', 2.2); toast('RAINBOW LANTERN! All income x77 for 7s');
+    toast('RAINBOW LANTERN! All income x77 for 7s');
   } else if (r < 0.45 || baseIncome() < 1) {
     const v = Math.max(100, baseIncome() * 30);
     earn(v); floatText('+' + yen(v), x, y - 30, '#ffd35a', 1.8); coinBurst(x, y, 14); toast('Golden lantern! +' + yen(v));
   } else if (r < 0.8) {
-    lantern.frenzyUntil = perfNow() + 20e3; floatText('FRENZY x3', area.x + area.w / 2, area.y + 120, '#ffd35a', 1.8); toast('Lantern Frenzy! All income x3 for 20s');
+    lantern.frenzyUntil = perfNow() + 20e3; toast('Lantern Frenzy! All income x3 for 20s');
   } else {
-    lantern.speedUntil = perfNow() + 15e3; floatText('KITCHEN RUSH', area.x + area.w / 2, area.y + 120, '#7dffb0', 1.8); toast('Kitchen Rush! Everything cooks 5x faster for 15s');
+    lantern.speedUntil = perfNow() + 15e3; toast('Kitchen Rush! Everything cooks 5x faster for 15s');
   }
   save();
 }
@@ -778,7 +780,7 @@ function buildBg() {
 // DOM positions the canvas needs, read once per resize (not every frame)
 const UI = { portrait: false, goalTop: 0, money: { x: 0, y: 0 } };
 function measureUi() {
-  UI.portrait = !TRAILER && area.w === W && (panelEl.getBoundingClientRect().top > 10 || (document.body.classList.contains('nopanel') && H > W));
+  UI.portrait = !TRAILER && area.w === W && (panelEl.getBoundingClientRect().top > 10 || (document.body.classList.contains('nopanel') && H >= W));
   UI.goalTop = goalEl.classList.contains('hidden') ? area.y + area.h : goalEl.getBoundingClientRect().top;
   const m = document.getElementById('money').getBoundingClientRect(); UI.money = { x: m.left + m.width / 2, y: m.top + m.height / 2 };
 }
@@ -797,7 +799,7 @@ function slotTarget(i) {
   v = Math.max(1, v);
   const frontN = Math.min(v, 4), backN = Math.max(0, v - 4);
   const front = i < 4;
-  const cols = TRAILER && frontN < 2 ? 2.2 : portrait && frontN < 2 && lot < 0 ? 1.6 : 4; // 4 fixed slots from the first stall (a phone shows the lone first stall big)
+  const cols = frontN < 2 && lot < 0 ? (portrait ? 1.6 : 2.2) : 4; // the first stall alone is big; from the first lot on, 4 fixed slots for good
   const fw = Math.min(streetW / (cols + 0.1), usable * (backN ? 0.55 : 0.75));
   const sw = front ? fw : fw * 0.72, sh = sw;
   const n = front ? (cols >= 4 ? 4 : frontN) : backN, col = front ? i : i - 4;
@@ -837,7 +839,6 @@ function served(i, v) {
   fx.acc += v; fx.steam = 1;
   if (now - fx.lastFloat > 380 && fx.box) {
     floatText('+' + yen(fx.acc), fx.cx, fx.ftop, STALLS[i].color); fx.acc = 0; fx.lastFloat = now;
-    if (combo.n >= 15) coinBurst(fx.cx, fx.box.y + fx.box.h * 0.8, Math.min(3, Math.floor(combo.n / 15))); // only a hot combo throws coins
     // the customer at the counter takes the food and leaves
     const q = queues[i], c = q.find(x => !x.leaving && !x.vip && x.a > 0.6);
     if (c) leaveCustomer(c, true);
@@ -1014,7 +1015,9 @@ function drawShadowSlot(i) { // a closed stall further down the street: just a d
 let lotPlate = null;
 function drawLot(i, t) {
   // the next lot: the stall in shadow with a price plate (dashed box only if the art is missing); glows when affordable
-  const s = STALLS[i], r = slotRect(i), fx = stallFx[i];
+  const s = STALLS[i], fx = stallFx[i];
+  const s0 = smooth[0], t0 = slotTarget(0); if (s0 && Math.abs(s0.x - t0.x) + Math.abs(s0.w - t0.w) > 2) { fx.box = null; return; } // wait for the street to settle
+  const r = slotRect(i);
   fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y;
   const c = costFor(i, 1), ok = S.money >= c, a = ok ? 0.75 + Math.sin(t * 5) * 0.25 : 0.55;
   const dk = DARK['stall_' + artId(s)] || (ART['stall_' + artId(s)] && (makeDark('stall_' + artId(s), ART['stall_' + artId(s)]), DARK['stall_' + artId(s)]));
@@ -1026,7 +1029,7 @@ function drawLot(i, t) {
     ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const l1 = 'OPEN ' + s.name.split(' ')[0].toUpperCase(), l2 = yen(c), pw = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + fs * 1.4, ph = fs * 2.9;
     const px = Math.max(area.x + pw / 2 + 8, Math.min(area.x + area.w - pw / 2 - 8, fx.cx));
-    lotPlate = () => { const fx = { cx: px }; ctx.save(); ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (i < 4) lotPlate = () => { const fx = { cx: px }; ctx.save(); ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(10,5,22,0.82)'; roundRect(fx.cx - pw / 2, py - ph / 2, pw, ph, fs * 0.5); ctx.fill();
     ctx.lineWidth = ok ? 3 : 1.5; ctx.strokeStyle = ok ? 'rgba(120,255,170,' + a + ')' : 'rgba(200,190,230,0.45)'; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.fillText(l1, fx.cx, py - fs * 0.62);
@@ -1059,7 +1062,7 @@ function floatText(txt, x, y, col, size = 1) {
     const half = Math.min(area.w / 2 - 8, txt.length * 6 * size + 10); x = Math.max(area.x + half, Math.min(area.x + area.w - half, x));
     y = Math.max(area.y + 100, y);
   }
-  floats.forEach(f => { if (Math.abs(f.x - x) < 60 && Math.abs(f.y - y) < 34) f.a = Math.min(f.a, 0.25); }); // newest word wins the spot
+  floats.forEach(f => { if (f.size <= size && f.size < 1.3 && Math.abs(f.x - x) < 60 && Math.abs(f.y - y) < 34) f.a = Math.min(f.a, 0.25); }); // a newer word replaces an older small one; big words stay
   floats.push({ txt, x, y, col, a: 1, size }); if (floats.length > 40) floats.shift();
 }
 const moneyEl = document.getElementById('money');
@@ -1117,7 +1120,7 @@ function render(dt, t) {
       drawTapHint(i, t);
       if (critic.active && critic.stall === i) drawVipBadge(i, t);
     } else if (i === lot) drawLot(i, t);
-    else { stallFx[i].box = null; if (i < 4 && !TRAILER && !(UI.portrait && lot < 0 && frontCount() < 2)) drawShadowSlot(i); }
+    else stallFx[i].box = null;
   }
   if (lotPlate) lotPlate();
   drawParts(dt);
@@ -1301,8 +1304,8 @@ function buildStallRows() {
 // street cards: Buy / Hire cook right under each stall, used until the side list appears
 const scards = STALLS.map((s, i) => {
   const el = document.createElement('div'); el.className = 'scard hidden';
-  el.innerHTML = '<span class="sn"></span><button class="buy" aria-label="Buy one ' + s.name + '"></button><button class="cook hidden" aria-label="Hire a cook for the ' + s.name + '"></button>';
-  const n = el.children[0], buy = el.children[1], cook = el.children[2];
+  el.innerHTML = '<span class="sn"></span><button class="cook hidden" aria-label="Hire a cook for the ' + s.name + '"></button><button class="buy" aria-label="Buy one ' + s.name + '"></button>';
+  const n = el.children[0], cook = el.children[1], buy = el.children[2];
   buy.addEventListener('click', () => { if (S.stalls[i].n > 0) buyStall(i); else openLot(i); }); cook.addEventListener('click', () => hireCook(i));
   document.body.appendChild(el); return { el, n, buy, cook, x: -1, y: -1, w: 0 };
 });
@@ -1319,7 +1322,7 @@ function updateStreetCards() {
     setText(c.buy, (st.n ? 'Buy ' : 'Open ') + yen(Math.ceil(cost))); c.buy.classList.toggle('ok', S.money >= cost);
     const showCook = i === 0 && st.n > 0 && !st.cook && S.goal >= 4; // only the cook the guide asks for, so cards stay narrow
     c.cook.classList.toggle('hidden', !showCook);
-    if (showCook) { setText(c.cook, 'Hire cook ' + yen(cookCost(i))); c.cook.classList.toggle('ok', S.money >= cookCost(i)); }
+    if (showCook) { setText(c.cook, (UI.portrait ? 'Hire ' : 'Hire cook ') + yen(cookCost(i))); c.cook.classList.toggle('ok', S.money >= cookCost(i)); }
     c.w = c.el.offsetWidth; c.h = c.el.offsetHeight;
   });
   // when the cards can't fit, the lot keeps only its price plate on the street
@@ -1488,7 +1491,7 @@ function introFlags() {
   const old = TRAILER || S.district > 1, vet = old || S.goal >= 6 || S.stalls.filter(x => x.n > 0).length >= 4;
   // the first goals are played on the street itself (buy / hire under each stall); the side list arrives with the guided goals done
   return { goal: vet || S.stats.taps > 0, panel: vet, street: !vet && S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet,
-    buyx: old || S.goal >= 7, coll: old || S.goal >= 9, signs: old || S.goal >= 11, bmax: old || S.goal >= 16, dist: old || S.goal >= 23 };
+    buyx: old || S.goal >= 8, coll: old || S.goal >= 10, signs: old || S.goal >= 11, bmax: old || S.goal >= 16, dist: old || S.goal >= 25 };
 }
 const lotShown = () => introFlags().lot;
 const streetUiOn = () => !!(introPrev && introPrev.street);
@@ -1534,8 +1537,9 @@ function guideTarget() {
     const g = curGoal(), [c, n] = g.c(S); if (c >= n) return null;
     const at = el => { const r = el && el.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; };
     if (S.goal === 10 && critic.active) { const f = stallFx[critic.stall]; return f.box ? { x: f.cx, y: f.box.y + f.box.h * 0.55 } : null; }
-    const ROW = { 6: [0, 'buy'], 7: [1, 'buy'], 8: [2, 'buy'], 9: [1, 'cook'], 12: [3, 'buy'], 13: [2, 'cook'], 14: [0, 'buy'], 16: [4, 'buy'], 17: [3, 'cook'], 18: [3, 'buy'], 19: [2, 'buy'], 20: [5, 'buy'], 21: [4, 'buy'], 22: [4, 'cook'] }[S.goal];
-    if (S.goal === 23 && curTab !== 'district') return at(document.querySelector('.tab[data-tab="district"]'));
+    const ROW = { 6: [0, 'buy'], 7: [1, 'buy'], 8: [2, 'buy'], 9: [1, 'cook'], 12: [3, 'buy'], 13: [2, 'cook'], 14: [0, 'buy'], 16: [4, 'buy'], 17: [3, 'cook'], 18: [3, 'buy'], 19: [2, 'buy'], 20: [5, 'buy'], 21: [4, 'buy'], 22: [4, 'cook'], 24: [4, 'buy'] }[S.goal];
+    if (S.goal === 23) { const b = document.querySelector('.ubuy[data-id="all_1"].ok'); if (b) return curTab === 'upgrades' ? at(b) : at(document.querySelector('.tab[data-tab="upgrades"]')); }
+    if (S.goal === 25 && fameGain() >= MIN_MOVE) return curTab === 'district' ? at($('btnMove')) : at(document.querySelector('.tab[data-tab="district"]'));
     if (ROW && rows[ROW[0]]) {
       if (curTab !== 'stalls') return at(document.querySelector('.tab[data-tab="stalls"]'));
       const b = rows[ROW[0]][ROW[1]]; return b.classList.contains('ok') ? at(b) : null;
@@ -1576,12 +1580,12 @@ function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
   $('mOk').onclick = () => { audioInit(); close(); if (onOk) onOk(); };
   cb.onclick = close;
 }
-let toastT = 0, toastAge = 0; const toastQ = [];
+let toastT = 0, toastAge = 0, toastPri = null; const toastQ = [];
 function showToast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.4; toastAge = 0; }
 function toast(msg, now = false) { // a new message waits until the current one has been readable for a moment
   if (TRAILER) return;
-  if (now) { toastQ.length = 0; if (toastT > 0 && toastAge < 1.2) toastQ.push(msg); else showToast(msg); return; }
-  if (toastT > 0 && toastAge < 1.2) { toastQ.push(msg); if (toastQ.length > 2) toastQ.shift(); return; }
+  if (now) { toastQ.length = 0; toastPri = msg; if (toastT > 0 && toastAge < 1.2) toastQ.push(msg); else showToast(msg); return; }
+  if (toastT > 0 && toastAge < 1.2) { toastQ.push(msg); if (toastQ.length > 2) toastQ.splice(toastQ[0] === toastPri ? 1 : 0, 1); return; }
   showToast(msg);
 }
 

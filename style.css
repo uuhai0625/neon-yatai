@@ -8,7 +8,7 @@
   --card: rgba(16, 8, 32, 0.86);
   --line: rgba(255, 255, 255, 0.12);
   --panelW: clamp(250px, 27vw, 400px);
-  --fs: clamp(14px, 1.15vw, 17px);
+  --fs: clamp(15.6px, 1.2vw, 17px); /* .9em labels stay >= 14px */
 }
 * { box-sizing: border-box; }
 html, body {
@@ -148,7 +148,7 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 
 /* Portrait / narrow: panel at the bottom */
 @media (max-aspect-ratio: 1/1) {
-  :root { --panelW: 0px; }
+  :root { --panelW: 0px; --fs: 14px; } /* a phone's top bar has no room for the larger text */
   #panel { left: 0; top: 52%; width: auto; border-left: 0; border-top: 1px solid rgba(255, 63, 164, 0.35); }
   #goal { bottom: calc(48% + 8px); width: calc(100vw - 24px); }
   .toast { left: 0; right: 0; margin: 0 auto; top: 100px; transform: none; max-width: calc(100vw - 24px); }
@@ -188,3 +188,4 @@ body.trailer #top, body.trailer #goal, body.trailer #panel, body.trailer #toast,
 body.trailer #street { width: 100vw; height: 100vh; object-fit: contain; }
 
 #boost { white-space: nowrap; }
+@media (max-aspect-ratio: 1/1) { .scard button { padding: 6px 8px; font-size: 14px; } }
