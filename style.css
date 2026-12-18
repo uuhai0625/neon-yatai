@@ -7,7 +7,7 @@
   --gold: #ffd35a;
   --card: rgba(16, 8, 32, 0.86);
   --line: rgba(255, 255, 255, 0.12);
-  --panelW: clamp(250px, 30vw, 420px);
+  --panelW: clamp(250px, 27vw, 400px);
   --fs: clamp(14px, 1.15vw, 17px);
 }
 * { box-sizing: border-box; }
@@ -156,11 +156,10 @@ button:focus-visible, .row:focus-visible { outline: 2px solid var(--cyan); outli
 }
 
 /* first minutes: buy and hire right under each stall */
-.scard { position: fixed; left: 0; top: 0; z-index: 4; display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 12px; background: rgba(8, 4, 16, 0.55); will-change: transform; }
-.scard .sn { color: #fff; font-weight: 800; font-size: 14px; padding: 0 4px; }
+.scard { position: fixed; left: 0; top: 0; z-index: 4; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(8, 4, 16, 0.55); will-change: transform; }
+.scard .sn { position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -2px); color: #fff; font-weight: 800; font-size: 14px; padding: 1px 8px; border-radius: 9px; background: rgba(8, 4, 16, 0.8); white-space: nowrap; }
 .scard .sn:empty { display: none; }
 .scard button { min-width: 0; min-height: 40px; padding: 6px 12px; font-size: 15px; white-space: nowrap; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); }
-@media (max-aspect-ratio: 1/1) { .scard { flex-direction: column; align-items: stretch; gap: 4px; } .scard .sn { text-align: center; } }
 .scard .buy:not(.ok) { background: rgba(40, 22, 66, 0.92); }
 .scard .cook:not(.ok) { background: rgba(18, 40, 52, 0.92); }
 /* first minute: no side panel until the first goal is claimed */
