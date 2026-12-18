@@ -4,6 +4,9 @@
 function memStore() { const m = {}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: k => { delete m[k]; } }; }
 let LOCAL; try { LOCAL = window.localStorage; LOCAL.getItem('x'); } catch (e) { LOCAL = memStore(); } // storage blocked in some iframes
 let STORE = LOCAL, SDK = null;
+const PRELOAD = ['bg_street', 'cust_a', 'cust_b', 'cust_vip', ...['ramen', 'yakitori', 'oden', 'gyoza', 'takoyaki', 'taiyaki', 'kakigori', 'tea'].flatMap(k => ['stall_' + k, 'icon_' + k])]
+  .map(n => { const im = new Image(); im.src = 'assets/' + n + '.webp'; return im; }); // warm the cache while the SDK starts
+setTimeout(() => { const ld = document.getElementById('loader'); if (ld) ld.remove(); }, 12000); // never let the loader cover the game for good
 (async () => {
   try {
     if (window.CrazyGames && window.CrazyGames.SDK) {
@@ -98,7 +101,7 @@ let artPending = 0, booted = false;
 function loadArt(name, src) {
   const im = new Image(); artPending++;
   const done = () => { artPending--; if (!artPending) artReady(); };
-  im.onload = () => { ART[name] = im; if (name.startsWith('stall_')) { makeGlow(name, im); makeDark(name, im); } if (name === 'cust_a' || name === 'cust_b') makeTints(name, im); if (name === 'bg' && bgCanvas) buildBg(); done(); };
+  im.onload = () => { ART[name] = im; if (name.startsWith('stall_')) makeGlow(name, im); if (name === 'cust_a' || name === 'cust_b') makeTints(name, im); if (name === 'bg' && bgCanvas) buildBg(); done(); };
   im.onerror = done;
   im.src = src;
 }
@@ -221,6 +224,7 @@ function maxAffordable(i) {
   return Math.max(0, k);
 }
 function buyAmount(i) {
+  if (!introFlags().tabs) return 1; // the x1/x10/Max switch is hidden in the first minutes
   if (S.buyMode === 'max') return Math.max(1, maxAffordable(i));
   return +S.buyMode;
 }
@@ -250,7 +254,8 @@ function fmtTime(sec) {
 // ---------- Audio: sound effects, rain and a soft lo-fi loop, all made in WebAudio ----------
 const AU = { ctx: null, sfx: null, music: null, rain: null, next: 0, step: 0, timer: 0 };
 function audioInit() {
-  if (AU.ctx || TRAILER) return;
+  if (AU.ctx) { if (AU.ctx.state !== 'running' && !adPlaying) AU.ctx.resume().catch(() => {}); return; } // iOS only resumes inside a tap
+  if (TRAILER) return;
   try {
     const C = AU.ctx = new (window.AudioContext || window.webkitAudioContext)();
     const master = C.createGain(); master.gain.value = 0.9; master.connect(C.destination);
@@ -561,7 +566,7 @@ function resetRuntime() { // things that live outside the save
   cat.active = false; dish.next = nextDish(); comboMaxT = 0; keyBuf = ''; signTaps = 0; zenT = 0;
   lantern.active = false; lantern.frenzyUntil = 0; lantern.speedUntil = 0; lantern.rainbowUntil = 0; lantern.next = nextLantern();
   critic.active = false; critic.cust = null; critic.rushUntil = 0; critic.next = nextCritic();
-  combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null);
+  combo.n = 0; queues.forEach(q => q.length = 0); smooth.fill(null); stallFx.forEach(f => f.box = null);
 }
 
 // ---------- Actions ----------
@@ -660,16 +665,16 @@ function step(dt) {
   const paused = !TRAILER && !document.getElementById('modal').classList.contains('hidden');
   if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
   else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
-  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && introFlags().extras) spawnCritic();
+  else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && extrasOn()) spawnCritic();
   if (lantern.active) {
     if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
   } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
-  else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER && introFlags().extras) spawnLantern();
+  else if (perfNow() > lantern.next && S.stats.taps > 3 && !TRAILER && extrasOn()) spawnLantern();
   if (TRAILER) return;
   if (paused) { dish.next = Math.max(dish.next, perfNow() + 3e3); cat.next = Math.max(cat.next, perfNow() + 5e3); return; }
-  if (perfNow() > dish.next && S.stats.taps > 3 && introFlags().extras) dropDish();
+  if (perfNow() > dish.next && S.stats.taps > 3 && extrasOn()) dropDish();
   if (cat.active) { cat.t += dt; if (cat.t > 14 || S.stalls[cat.stall].n <= 0) { cat.active = false; } }
-  else if (perfNow() > cat.next && S.stats.taps > 3 && introFlags().extras) spawnCat();
+  else if (perfNow() > cat.next && S.stats.taps > 3 && extrasOn()) spawnCat();
   if (lastInput !== zenMark) { zenMark = lastInput; zenT = 0; }
   if (S.stats.taps > 3 && !document.hidden) { zenT += dt; if (zenT >= 300) secret('zen'); }
   if (isNight) { nightT += dt; if (nightT >= 30) secret('night'); }
@@ -771,7 +776,7 @@ function buildBg() {
 // DOM positions the canvas needs, read once per resize (not every frame)
 const UI = { portrait: false, goalTop: 0, money: { x: 0, y: 0 } };
 function measureUi() {
-  UI.portrait = !TRAILER && area.w === W && panelEl.getBoundingClientRect().top > 10;
+  UI.portrait = !TRAILER && area.w === W && (panelEl.getBoundingClientRect().top > 10 || (document.body.classList.contains('nopanel') && H > W));
   UI.goalTop = goalEl.classList.contains('hidden') ? area.y + area.h : goalEl.getBoundingClientRect().top;
   const m = document.getElementById('money').getBoundingClientRect(); UI.money = { x: m.left + m.width / 2, y: m.top + m.height / 2 };
 }
@@ -787,7 +792,7 @@ function slotTarget(i) {
   v = Math.max(1, v);
   const frontN = Math.min(v, 4), backN = Math.max(0, v - 4);
   const front = i < 4;
-  const cols = Math.max(frontN, 2.2);
+  const cols = Math.max(frontN, portrait ? 1.6 : 2.2); // a lone stall on a phone gets more of the width
   const fw = Math.min(w / (cols + 0.6), usable * (backN ? 0.55 : 0.75));
   const sw = front ? fw : fw * 0.72, sh = sw;
   const n = front ? frontN : backN, col = front ? i : i - 4;
@@ -934,7 +939,7 @@ function drawStall(i, t) {
   ctx.fillStyle = 'rgba(8,4,16,0.8)'; roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.fill();
   ctx.save(); roundRect(fx.cx - bw / 2, by, bw, 18, 9); ctx.clip();
   ctx.fillStyle = s.color; ctx.globalAlpha = 0.85; ctx.fillRect(fx.cx - bw / 2, by, bw * p, 18); ctx.restore();
-  ctx.font = '800 13px system-ui, sans-serif'; ctx.fillStyle = '#fff';
+  ctx.font = '800 14px system-ui, sans-serif'; ctx.fillStyle = '#fff';
   ctx.fillText((st.cook ? 'AUTO · ' : '') + 'x' + st.n, fx.cx, by + 9.5);
   ctx.restore();
 }
@@ -983,12 +988,13 @@ function drawCartShape(s, t, i, w, h) {
   ctx.fillStyle = '#2a1636'; ctx.fill(); ctx.strokeStyle = s.color; ctx.shadowColor = s.color; ctx.shadowBlur = 14; ctx.stroke(); ctx.shadowBlur = 0;
   ctx.fillStyle = '#fff3d6'; ctx.shadowColor = '#ffd08a'; ctx.shadowBlur = 14; ctx.beginPath(); ctx.ellipse(w * 0.96 + Math.sin(t * 1.6 + i) * 2, h * 0.34, w * 0.05, h * 0.06, 0, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
 }
+let lotPlate = null;
 function drawLot(i, t) {
   // the next lot: the stall in shadow with a price plate (dashed box only if the art is missing); glows when affordable
   const s = STALLS[i], r = slotRect(i), fx = stallFx[i];
   fx.box = r; fx.cx = r.x + r.w / 2; fx.top = r.y;
   const c = costFor(i, 1), ok = S.money >= c, a = ok ? 0.75 + Math.sin(t * 5) * 0.25 : 0.55;
-  const dk = DARK['stall_' + artId(s)];
+  const dk = DARK['stall_' + artId(s)] || (ART['stall_' + artId(s)] && (makeDark('stall_' + artId(s), ART['stall_' + artId(s)]), DARK['stall_' + artId(s)]));
   if (dk) {
     const ih = r.h, iw = ih * dk.width / dk.height;
     ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.ellipse(fx.cx, r.y + r.h * 0.97, r.w * 0.45, r.h * 0.05, 0, 0, 7); ctx.fill();
@@ -996,10 +1002,11 @@ function drawLot(i, t) {
     const fs = Math.max(13, Math.round(r.w * 0.075)), py = r.y + r.h * 0.6;
     ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     const l1 = 'OPEN ' + s.name.split(' ')[0].toUpperCase(), l2 = yen(c), pw = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + fs * 1.4, ph = fs * 2.9;
+    lotPlate = () => { ctx.save(); ctx.font = '900 ' + fs + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(10,5,22,0.82)'; roundRect(fx.cx - pw / 2, py - ph / 2, pw, ph, fs * 0.5); ctx.fill();
     ctx.lineWidth = ok ? 3 : 1.5; ctx.strokeStyle = ok ? 'rgba(120,255,170,' + a + ')' : 'rgba(200,190,230,0.45)'; ctx.stroke();
     ctx.fillStyle = '#fff'; ctx.fillText(l1, fx.cx, py - fs * 0.62);
-    ctx.fillStyle = ok ? '#7dffb0' : '#cbbfe6'; ctx.fillText(l2, fx.cx, py + fs * 0.68);
+    ctx.fillStyle = ok ? '#7dffb0' : '#cbbfe6'; ctx.fillText(l2, fx.cx, py + fs * 0.68); ctx.restore(); };
     ctx.restore(); return;
   }
   const bx = r.x + r.w * 0.08, bw = r.w * 0.84, byy = r.y + r.h * 0.3, bh = r.h * 0.66;
@@ -1067,7 +1074,7 @@ function render(dt, t) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
   updateCustomers(dt);
-  const lot = lotShown() ? nextLot() : -1;
+  const lot = lotShown() ? nextLot() : -1; lotPlate = null;
   // back row then front row; each stall with its customers
   for (const i of [4, 5, 6, 7, 0, 1, 2, 3]) {
     if (S.stalls[i].n > 0) {
@@ -1080,6 +1087,7 @@ function render(dt, t) {
     } else if (i === lot) drawLot(i, t);
     else stallFx[i].box = null;
   }
+  if (lotPlate) lotPlate();
   drawParts(dt);
   // rain
   ctx.strokeStyle = 'rgba(190,210,255,0.28)'; ctx.lineWidth = 1; ctx.beginPath();
@@ -1104,7 +1112,7 @@ function render(dt, t) {
   ctx.globalAlpha = 1;
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
-  ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.font = '700 13px system-ui, sans-serif'; ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '700 14px system-ui, sans-serif'; ctx.textAlign = 'right';
   ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
   ctx.restore();
 }
@@ -1155,7 +1163,7 @@ function drawVipBadge(i, t) {
   ctx.beginPath(); ctx.arc(x, y, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (critic.left / VIP_TIME)); ctx.stroke();
   ctx.fillStyle = '#ffd35a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = '900 ' + Math.round(rad * 0.9) + 'px system-ui, sans-serif'; ctx.fillText('★' + critic.need, x, y + 1);
-  ctx.font = '800 ' + Math.max(11, Math.round(rad * 0.55)) + 'px system-ui, sans-serif';
+  ctx.font = '800 ' + Math.max(14, Math.round(rad * 0.55)) + 'px system-ui, sans-serif';
   ctx.fillText('VIP · TAP!', x, y - rad - 10 + Math.sin(t * 8) * 2);
   ctx.restore();
 }
@@ -1233,7 +1241,7 @@ cv.addEventListener('pointerdown', e => {
   }
   const i = hitStall(x, y);
   if (i < 0) return;
-  if (S.stalls[i].n > 0) tapStall(i, x, y); else if (i === nextLot()) openLot(i);
+  if (S.stalls[i].n > 0) tapStall(i, x, y); else if (lotShown() && i === nextLot()) openLot(i);
 });
 cv.addEventListener('pointermove', e => { const onL = lantern.active && Math.hypot(e.clientX - lantern.x, e.clientY - lantern.y) < lanternR() * 1.6; cv.style.cursor = onL || hitStall(e.clientX, e.clientY) >= 0 ? 'pointer' : 'default'; });
 
@@ -1405,28 +1413,35 @@ function introFlags() {
   return { goal: vet || S.stats.taps > 0, panel: vet || S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet || S.goal >= 5 };
 }
 const lotShown = () => introFlags().lot;
-let introKey = '';
+const extrasOn = () => !!(introPrev && introPrev.extras); // the applied stage, so timers are spaced out before anything spawns
+let introKey = '', introPrev = null;
 function applyIntro() {
   if (TRAILER) return;
   const f = introFlags(), key = [f.goal, f.panel, f.lot, f.extras, f.tabs].join();
   if (key === introKey) return; introKey = key;
+  if (introPrev && !introPrev.extras && f.extras) { // timers ran during the quiet start: space the first VIP, lantern, dish and cat out
+    const n = perfNow(); critic.next = n + 8e3; dish.next = n + 30e3; lantern.next = n + 50e3; cat.next = Math.max(cat.next, n + 120e3);
+  }
+  const panelChanged = !introPrev || introPrev.panel !== f.panel; introPrev = f;
   if (!f.tabs && curTab !== 'stalls') document.querySelector('.tab[data-tab="stalls"]').click();
   document.body.classList.toggle('nopanel', !f.panel);
   goalEl.classList.toggle('hidden', !f.goal);
   $('btnDaily').classList.toggle('hidden', !f.extras);
   document.querySelector('.tabs').classList.toggle('hidden', !f.tabs);
   $('buyrow').classList.toggle('hidden', !f.tabs || curTab !== 'stalls');
-  resize();
+  if (panelChanged) resize(); else measureUi(); // resize() rebuilds the background and drops a flying lantern
 }
 // first-minute guide: a pointing hand on the next thing to do
 const hand = $('hand');
 function guideTarget() {
   if (!$('modal').classList.contains('hidden')) return null;
-  if (lantern.active && S.stats.lanterns < 1 && lantern.x > area.x && lantern.x < area.x + area.w) return { x: lantern.x, y: lantern.y + lanternR() * 1.3 };
-  if (critic.active && S.stats.critics < 2) { const f = stallFx[critic.stall]; if (f.box) return { x: f.cx, y: f.box.y + f.box.h * 0.55 }; }
-  if (S.goal > 5) return null;
+  if (S.goal > 5) { // after the guided goals, point once at the first lantern and VIP
+    if (lantern.active && S.stats.lanterns < 1 && lantern.x > area.x && lantern.x < area.x + area.w) return { x: lantern.x, y: lantern.y + lanternR() * 1.3 };
+    if (critic.active && S.stats.critics < 2) { const f = stallFx[critic.stall]; if (f.box) return { x: f.cx, y: f.box.y + f.box.h * 0.55 }; }
+    return null;
+  }
   const g = curGoal(), [c, n] = g.c(S);
-  if (c >= n) { const r = $('goalClaim').getBoundingClientRect(); return r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }
+  if (c >= n) { const r = $('goalClaim').getBoundingClientRect(); return r.width ? { x: r.right + 4, y: r.top - 6 } : null; } // beside the button, not below the screen edge
   const fx0 = stallFx[0];
   if (S.goal === 0) return fx0.box ? { x: fx0.cx, y: fx0.box.y + fx0.box.h * 0.55 } : null;
   if (perfNow() - lastInput < 2500) return null; // only when the player hesitates
@@ -1542,7 +1557,7 @@ function frame(now) {
   updateHand();
   if (uiAcc > 0.1) {
     uiAcc = 0;
-    if (checkNewDay()) toast('New day! Fresh Daily Goals are up.');
+    if (checkNewDay() && introFlags().extras) toast('New day! Fresh Daily Goals are up.');
     updateTop(); updateStallRows(); updateGoal(); updateUpgrades(); checkAch();
     if (curTab === 'district') { if (dirty) buildDistrict(); else updateDistrictLive(); }
     dirty = false;
@@ -1590,7 +1605,7 @@ resize();
 applyIntro();
 const isNewDay = checkNewDay();
 if (TRAILER) runTrailer(); else offlineCatchUp();
-if (isNewDay && S.stats.cycles > 0 && $('modal').classList.contains('hidden')) toast('New day! Fresh Daily Goals are up.');
+if (isNewDay && S.stats.cycles > 0 && introFlags().extras && $('modal').classList.contains('hidden')) toast('New day! Fresh Daily Goals are up.');
 save();
 if (!FRAMES) requestAnimationFrame(frame);
 if (!artPending) artReady();
