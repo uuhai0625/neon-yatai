@@ -225,8 +225,9 @@ function maxAffordable(i) {
 }
 function buyAmount(i) {
   if (!introFlags().buyx) return 1; // the x1/x10/Max switch arrives with the 'Own 50' goal
-  if (S.buyMode === 'max') return Math.max(1, maxAffordable(i));
-  return +S.buyMode;
+  const m = !introFlags().bmax && S.buyMode !== '10' ? '1' : S.buyMode; // x100 / Max come after the 'Own 50' goal
+  if (m === 'max') return Math.max(1, maxAffordable(i));
+  return +m;
 }
 function earn(v) { S.money += v; S.runEarned += v; S.allEarned += v; }
 const fameGain = () => Math.floor(Math.sqrt(S.runEarned / FAME_BASE));
@@ -346,14 +347,15 @@ const GOALS = [
   { t: 'Own 10 Yakitori Grills', c: own(1, 10), r: 500 },
   { t: 'Open the Oden Pot', c: own(2, 1), r: 800 },
   { t: 'Hire a Yakitori cook', c: hired(1), r: 2e3 },
-  { t: 'Serve a VIP critic (gold umbrella) — tap their stall', c: s => [Math.min(s.stats.critics, 1), 1], r: 3e3 },
+  { t: 'Serve a VIP critic (gold umbrella)', c: s => [Math.min(s.stats.critics, 1), 1], r: 3e3 },
   { t: 'Buy a Neon Sign upgrade', c: s => [Math.min(s.ups.filter(id => !id.startsWith('off')).length, 1), 1], r: 5e3 },
   { t: 'Open the Takoyaki Stand', c: own(3, 1), r: 10e3 },
   { t: 'Hire an Oden cook', c: hired(2), r: 30e3 },
   { t: 'Own 50 Ramen Carts', c: own(0, 50), r: 60e3 },
   { t: 'Buy the Night Shift Roster (8h offline)', c: s => [s.ups.includes('off_1') ? 1 : 0, 1], r: 100e3 },
   { t: 'Open the Gyoza Stall', c: own(4, 1), r: 300e3 },
-  { t: 'Hire 5 cooks', c: s => [Math.min(s.stalls.filter(x => x.cook).length, 5), 5], r: 1e6 },
+  { t: 'Hire 4 cooks', c: s => [Math.min(s.stalls.filter(x => x.cook).length, 4), 4], r: 1e6 },
+  { t: 'Own 10 Takoyaki Stands — cooks 2x faster!', c: own(3, 10), r: 1.5e6 },
   { t: 'Own 25 Oden Pots', c: own(2, 25), r: 2e6 },
   { t: 'Open the Taiyaki Window', c: own(5, 1), r: 5e6 },
   { t: 'Earn ¥100M on this street', c: s => [Math.min(s.runEarned, 1e8), 1e8], r: 20e6 },
@@ -489,9 +491,9 @@ function serveCritic() {
   const fx = stallFx[critic.stall];
   if (Math.random() < 0.5 || baseIncome() < 1) {
     const v = Math.max(50, baseIncome() * 30) * (1 + 0.5 * perkLv('vip'));
-    earn(v); toast('The critic loved it! +' + yen(v)); floatText('+' + yen(v), fx.cx, fx.top - 20, '#ffd35a', 1.6); coinBurst(fx.cx, fx.top + 20, 12);
+    earn(v); toast('The critic loved it! +' + yen(v)); floatText('+' + yen(v), fx.cx, fx.ftop, '#ffd35a', 1.6); coinBurst(fx.cx, fx.top + 20, 12);
   } else {
-    critic.rushUntil = perfNow() + 12e3; toast('Rave review! Rush hour: x3 income for 12s'); floatText('RUSH x3', fx.cx, fx.top - 20, '#ffd35a', 1.6);
+    critic.rushUntil = perfNow() + 12e3; toast('Rave review! Rush hour: x3 income for 12s'); floatText('RUSH x3', fx.cx, fx.ftop, '#ffd35a', 1.6);
   }
 }
 function missCritic() {
@@ -509,7 +511,8 @@ function spawnLantern() {
   lantern.active = true; lantern.t = 0; lantern.rainbow = S.stats.lanterns >= 3 && Math.random() < 0.06;
   lantern.x = fromLeft ? area.x - 40 : area.x + area.w + 40;
   lantern.vx = (fromLeft ? 1 : -1) * (area.w + 80) / lantern.life;
-  lantern.y0 = lantern.y = area.y + area.h * (0.2 + Math.random() * 0.2);
+  const tops = stallFx.filter(f => f.box).map(f => f.ftop || f.box.y), hi = tops.length ? Math.min(...tops) - 70 : area.y + area.h * 0.3;
+  lantern.y0 = lantern.y = Math.max(area.y + 100, Math.min(area.y + area.h * 0.22, hi)) + Math.random() * 16; // above the words over the signs
   sfx.lantern(0);
 }
 function catchLantern() {
@@ -542,7 +545,7 @@ function dropDish() {
   for (const x of pool) { roll -= RARITY[x.rar].w; if (roll <= 0) { d = x; break; } }
   S.dishes.push(d.id); save();
   const fx = stallFx[d.stall], R = RARITY[d.rar], k = S.dishes.filter(id => +id.split('_')[0] === d.stall).length;
-  if (fx.box) { floatText('\u2605 ' + d.name, fx.cx, fx.top - 30, R.col, d.rar === 'l' ? 1.7 : 1.35); sparks(fx.cx, fx.top + fx.box.h * 0.4, R.col, d.rar === 'l' ? 30 : 14); fx.open = 1; }
+  if (fx.box) { floatText('\u2605 ' + d.name, fx.cx, fx.ftop, R.col, d.rar === 'l' ? 1.7 : 1.35); sparks(fx.cx, fx.top + fx.box.h * 0.4, R.col, d.rar === 'l' ? 30 : 14); fx.open = 1; }
   sfx.trophy(); dirty = true;
   toast(R.name + ' dish found: ' + d.name + '! ' + STALLS[d.stall].name + (k >= 3 ? ' set complete: profit x2!' : ' profit +25%'));
   if (curTab === 'trophies') buildTrophies();
@@ -599,7 +602,7 @@ function buyStall(i) {
   const fx = stallFx[i]; fx.pulse = 1;
   if (S.stalls[i].n === k) { toast(STALLS[i].name + ' is open!'); fx.open = 1; if (fx.box) coinBurst(fx.cx, fx.top + fx.box.h * 0.4, 10); }
   const sp = SPEED_AT.find(t => S.stalls[i].n >= t && S.stalls[i].n - k < t);
-  if (sp) { toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!'); fx.open = 1; if (fx.box) { floatText('SPEED x2!', fx.cx, fx.top - 24, '#7dffb0', 1.5); sparks(fx.cx, fx.top + fx.box.h * 0.4, STALLS[i].color, 18); } }
+  if (sp) { toast(STALLS[i].name + ': ' + sp + ' owned — cooking speed x2!'); fx.open = 1; if (fx.box) { floatText('SPEED x2!', fx.cx, fx.ftop, '#7dffb0', 1.5); sparks(fx.cx, fx.top + fx.box.h * 0.4, STALLS[i].color, 18); } }
   const lv1 = streetLevel();
   if (lv1 > lv0) {
     toast('Street milestone! Every stall owns ' + STREET_AT[lv1 - 1] + ' — all profit x2!'); sfx.critic();
@@ -785,7 +788,10 @@ function slotTarget(i) {
   // only owned stalls + the next lot are on the street; they get bigger when there are few
   const { x, y, w, h } = area;
   const portrait = UI.portrait;
-  let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, UI.goalTop - 34) - (streetUiOn() ? (portrait ? 96 : 26) : 0);
+  // sizes never depend on whether the goal card / list are up yet, so nothing jumps when they appear
+  const goalTop = goalEl.classList.contains('hidden') ? H - 96 : UI.goalTop;
+  const streetW = TRAILER || portrait || !document.body.classList.contains('nopanel') ? w : W - Math.min(420, Math.max(250, W * 0.3));
+  let bottom = TRAILER ? y + h * 0.93 : Math.min(y + h - 16, goalTop - 34) - (portrait ? (streetUiOn() ? 96 : 0) : 26);
   const top = y + (portrait ? 60 : 90);
   const usable = Math.max(80, bottom - top);
   const lot = lotShown() ? nextLot() : -1;
@@ -793,12 +799,12 @@ function slotTarget(i) {
   v = Math.max(1, v);
   const frontN = Math.min(v, 4), backN = Math.max(0, v - 4);
   const front = i < 4;
-  const cols = Math.max(frontN, lot >= 0 || frontN > 1 ? 3 : portrait ? 1.6 : 2.2); // a lone stall is big; once the street fills, 3 fixed slots so stalls stop jumping
-  const fw = Math.min(w / (cols + 0.6), usable * (backN ? 0.55 : 0.75));
+  const cols = lot >= 0 || frontN > 1 ? 4 : portrait ? 1.6 : 2.2; // a lone stall is big; once a second one shows, 4 fixed slots for good
+  const fw = Math.min(streetW / (cols + 0.3), usable * (backN ? 0.55 : 0.75));
   const sw = front ? fw : fw * 0.72, sh = sw;
-  const n = front ? (cols >= 3 ? Math.max(frontN, 3) : frontN) : backN, col = front ? i : i - 4;
-  const gap = Math.max(0, Math.min(sw * 0.25, (w - n * sw) / (n + 1)));
-  const rowW = n * sw + (n - 1) * gap, sx = x + (w - rowW) / 2 + col * (sw + gap);
+  const n = front ? (cols >= 4 ? 4 : frontN) : backN, col = front ? i : i - 4;
+  const gap = Math.max(0, Math.min(sw * 0.25, (streetW - n * sw) / (n + 1)));
+  const rowW = n * sw + (n - 1) * gap, sx = x + (streetW - rowW) / 2 + col * (sw + gap);
   const backBase = Math.max(top + sh, Math.min(groundY + sw * 0.08, bottom - fw * 0.55));
   const base = front ? bottom : backBase;
   return { x: sx, y: base - sh, w: Math.max(1, sw), h: Math.max(1, sh) };
@@ -832,7 +838,7 @@ function served(i, v) {
   const fx = stallFx[i], now = perfNow();
   fx.acc += v; fx.steam = 1;
   if (now - fx.lastFloat > 380 && fx.box) {
-    floatText('+' + yen(fx.acc), fx.cx, fx.top - 6, STALLS[i].color); fx.acc = 0; fx.lastFloat = now;
+    floatText('+' + yen(fx.acc), fx.cx, fx.ftop, STALLS[i].color); fx.acc = 0; fx.lastFloat = now;
     coinBurst(fx.cx, fx.box.y + fx.box.h * 0.45, 1 + Math.min(3, Math.floor(combo.n / 15)));
     // the customer at the counter takes the food and leaves
     const q = queues[i], c = q.find(x => !x.leaving && !x.vip && x.a > 0.6);
@@ -933,8 +939,19 @@ function drawStall(i, t) {
   const sg = signSprite(i, fs), sy = r.y - fs * 0.2 + Math.sin(t * 1.5 + i) * 2;
   ctx.globalAlpha = Math.sin(t * 13 + i * 3) > 0.985 ? 0.45 : 1;
   ctx.drawImage(sg.c, fx.cx - sg.w / 2, sy - sg.h / 2, sg.w, sg.h); ctx.globalAlpha = 1;
-  // count badge + progress (the street card carries the count while it is up)
-  if (streetUiOn()) return;
+  fx.ftop = r.y - fs * 1.2 - 8; // floating words start above the sign, never on it
+  const tw0 = sg.w - 32, th0 = fs * 1.44;
+  [['_a', '#ffd35a'], ['_b', '#2ff3ff']].forEach(([k, col], m) => { // bought sign upgrades show on the street
+    if (!S.ups.includes(s.id + k)) return;
+    ctx.save(); ctx.strokeStyle = col; ctx.globalAlpha = 0.7 + Math.sin(t * 3 + m) * 0.3; ctx.lineWidth = 2.5; ctx.shadowColor = col; ctx.shadowBlur = 10;
+    const g = 4 + m * 5; roundRect(fx.cx - tw0 / 2 - g, sy - th0 / 2 - g, tw0 + g * 2, th0 + g * 2, th0 / 2 + g); ctx.stroke(); ctx.restore();
+  });
+  // count badge + progress (the street card carries the count while it is up; the cooking bar stays)
+  if (streetUiOn()) {
+    const p = st.run ? (cycleTime(i) < 0.15 ? 1 : Math.min(1, st.prog)) : 0;
+    if (p > 0) { const bw = r.w * 0.5, by = r.y + r.h - 9; ctx.fillStyle = 'rgba(8,4,16,0.8)'; roundRect(fx.cx - bw / 2, by, bw, 6, 3); ctx.fill(); ctx.fillStyle = s.color; ctx.fillRect(fx.cx - bw / 2 + 1, by + 1, (bw - 2) * p, 4); }
+    return;
+  }
   const by = r.y + r.h + 6, bw = Math.max(64, r.w * 0.55);
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const p = st.run ? (cycleTime(i) < 0.15 ? 1 : Math.min(1, st.prog)) : 0;
@@ -1035,6 +1052,7 @@ function floatText(txt, x, y, col, size = 1) {
   if (size >= 1.3) { // big words (SPEED x2, RUSH...) stack instead of piling on one spot, and stay inside the street
     y -= floats.filter(f => f.size >= 1.3 && f.a > 0.35).length * 30;
     const half = Math.min(area.w / 2 - 8, txt.length * 6 * size + 10); x = Math.max(area.x + half, Math.min(area.x + area.w - half, x));
+    y = Math.max(area.y + 100, y);
   }
   floats.push({ txt, x, y, col, a: 1, size }); if (floats.length > 40) floats.shift();
 }
@@ -1164,7 +1182,7 @@ function drawLantern(t) {
 function drawVipBadge(i, t) {
   const fx = stallFx[i], r = fx.box; if (!r) return;
   const fs = Math.max(12, Math.round(r.w * 0.11)), rad = Math.max(16, r.w * 0.09);
-  const x = fx.cx, y = Math.max(area.y + rad + 22, r.y - fs * 1.1 - rad - 4);
+  const x = r.x + r.w - rad * 0.4, y = r.y + r.h * 0.3; // on the stall's corner, below the sign
   ctx.save();
   ctx.fillStyle = 'rgba(20,10,0,0.85)'; ctx.beginPath(); ctx.arc(x, y, rad, 0, 7); ctx.fill();
   ctx.strokeStyle = '#ffd35a'; ctx.lineWidth = 4;
@@ -1268,7 +1286,7 @@ function buildStallRows() {
     el.addEventListener('click', () => { const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); });
     el.addEventListener('keydown', e => { if (e.target !== el) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const fx = stallFx[i]; tapStall(i, fx.cx, fx.box ? fx.box.y + fx.box.h * 0.6 : 0); } });
     const buy = el.querySelector('.buy'), cook = el.querySelector('.cook');
-    buy.addEventListener('click', e => { e.stopPropagation(); buyStall(i); });
+    buy.addEventListener('click', e => { e.stopPropagation(); if (S.stalls[i].n > 0) buyStall(i); else openLot(i); });
     cook.addEventListener('click', e => { e.stopPropagation(); hireCook(i); });
     box.appendChild(el);
     rows.push({ el, n: el.querySelector('.n'), ti: el.querySelector('.ti'), buy, cook, bar: el.querySelector('.pg i'), pv: el.querySelector('.pv'), tag: el.querySelector('.tag') });
@@ -1298,6 +1316,9 @@ function updateStreetCards() {
     if (showCook) { setText(c.cook, 'Hire cook ' + yen(cookCost(i))); c.cook.classList.toggle('ok', S.money >= cookCost(i)); }
     c.w = c.el.offsetWidth;
   });
+  // a phone can't fit three stalls + the next lot: the lot keeps its price plate on the street instead
+  const vis = scards.filter(c => !c.el.classList.contains('hidden')), lotC = scards.find((c, i) => !c.el.classList.contains('hidden') && S.stalls[i].n === 0);
+  if (lotC && vis.reduce((a, c) => a + c.w + 8, 0) > area.w - 12) { lotC.el.classList.add("hidden"); lotC.x = -1; }
   placeStreetCards();
 }
 function placeStreetCards() { // every frame, so the cards ride along as stalls slide into place
@@ -1305,7 +1326,7 @@ function placeStreetCards() { // every frame, so the cards ride along as stalls 
   const vis = scards.map((c, i) => ({ c, fx: stallFx[i] })).filter(o => !o.c.el.classList.contains('hidden') && o.fx.box);
   // centre under each stall, then push apart so neighbours never overlap and nothing leaves the street
   const L = area.x + 6, R = area.x + area.w - 6;
-  vis.forEach(o => { o.c.w = o.c.el.offsetWidth; o.l = o.fx.cx - o.c.w / 2; });
+  vis.forEach(o => { o.l = o.fx.cx - o.c.w / 2; });
   for (let k = 0; k < vis.length; k++) vis[k].l = Math.max(vis[k].l, k ? vis[k - 1].l + vis[k - 1].c.w + 8 : L);
   for (let k = vis.length - 1; k >= 0; k--) vis[k].l = Math.min(vis[k].l, k < vis.length - 1 ? vis[k + 1].l - vis[k].c.w - 8 : R - vis[k].c.w);
   vis.forEach(o => {
@@ -1431,7 +1452,7 @@ document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () =>
   curTab = b.dataset.tab;
   document.querySelectorAll('.tab').forEach(x => { x.classList.toggle('active', x === b); x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
   ['stalls', 'upgrades', 'district', 'trophies'].forEach(k => $('tab-' + k).classList.toggle('hidden', k !== curTab));
-  $('buyrow').classList.toggle('hidden', curTab !== 'stalls');
+  $('buyrow').classList.toggle('hidden', !introFlags().buyx || curTab !== 'stalls');
   if (curTab === 'upgrades') buildUpgrades();
   if (curTab === 'district') buildDistrict();
   if (curTab === 'trophies') buildTrophies();
@@ -1460,7 +1481,7 @@ function introFlags() {
   const old = TRAILER || S.district > 1, vet = old || S.goal >= 6 || S.stalls.filter(x => x.n > 0).length >= 4;
   // the first goals are played on the street itself (buy / hire under each stall); the side list arrives with the guided goals done
   return { goal: vet || S.stats.taps > 0, panel: vet, street: !vet && S.goal >= 1, lot: vet || S.goal >= 3 || S.stalls[1].n > 0, extras: vet || S.goal >= 4, tabs: vet,
-    coll: old || S.goal >= 7, signs: old || S.goal >= 11, buyx: old || S.goal >= 14, dist: old || S.goal >= 20 };
+    coll: old || S.goal >= 7, buyx: old || S.goal >= 8, signs: old || S.goal >= 11, bmax: old || S.goal >= 15, dist: old || S.goal >= 21 };
 }
 const lotShown = () => introFlags().lot;
 const streetUiOn = () => !!(introPrev && introPrev.street);
@@ -1468,17 +1489,19 @@ const extrasOn = () => !!(introPrev && introPrev.extras); // the applied stage, 
 let introKey = '', introPrev = null;
 function applyIntro() {
   if (TRAILER) return;
-  const f = introFlags(), key = [f.goal, f.panel, f.street, f.lot, f.extras, f.tabs, f.coll, f.signs, f.buyx, f.dist].join();
+  const f = introFlags(), key = [f.goal, f.panel, f.street, f.lot, f.extras, f.tabs, f.coll, f.signs, f.buyx, f.bmax, f.dist].join();
   if (key === introKey) return; introKey = key;
   if (introPrev && !introPrev.extras && f.extras) { // timers ran during the quiet start: space the first VIP, lantern, dish and cat out
     const n = perfNow(); critic.next = n + 8e3; dish.next = n + 30e3; lantern.next = n + 50e3; cat.next = Math.max(cat.next, n + 120e3);
   }
   const panelChanged = !introPrev || introPrev.panel !== f.panel || introPrev.street !== f.street;
+  if (introPrev && introPrev.street && f.panel && S.district === 1) toast(UI.portrait ? 'Your street is growing — buy and hire from the list below' : 'Your street is growing — buy and hire from the list →', true);
   if (introPrev && introPrev.panel) { // announce each new tab once, as the goal that needs it arrives
-    if (!introPrev.signs && f.signs) toast('New tab: Signs — neon upgrades for the whole street');
-    if (!introPrev.coll && f.coll) toast('New tab: Collection — trophies and rare dishes');
-    if (!introPrev.buyx && f.buyx) toast('Buy x10 / x100 / Max is now unlocked');
-    if (!introPrev.dist && f.dist) toast('New tab: District — earn Fame and move on');
+    if (!introPrev.signs && f.signs) toast('New tab: Signs — neon upgrades for the whole street', true);
+    if (!introPrev.coll && f.coll) toast('New tab: Collection — trophies and rare dishes', true);
+    if (!introPrev.buyx && f.buyx) { S.buyMode = '1'; toast('Buy x10 is now unlocked', true); }
+    if (!introPrev.bmax && f.bmax) toast('Buy x100 and Max are now unlocked', true);
+    if (!introPrev.dist && f.dist) toast('New tab: District — earn Fame and move on', true);
   }
   introPrev = f;
   if (!f.street) scards.forEach(c => c.el.classList.add('hidden'));
@@ -1490,6 +1513,7 @@ function applyIntro() {
   $('btnDaily').classList.toggle('hidden', !f.extras);
   document.querySelector('.tabs').classList.toggle('hidden', !f.tabs || !(f.signs || f.dist || f.coll));
   $('buyrow').classList.toggle('hidden', !f.buyx || curTab !== 'stalls');
+  document.querySelectorAll('.bm').forEach(b => b.classList.toggle('hidden', (b.dataset.m === '100' || b.dataset.m === 'max') && !f.bmax));
   if (panelChanged) resize(); else measureUi(); // resize() rebuilds the background and drops a flying lantern
 }
 // first-minute guide: a pointing hand on the next thing to do
@@ -1501,6 +1525,11 @@ function guideTarget() {
     const g = curGoal(), [c, n] = g.c(S); if (c >= n) return null;
     const at = el => { const r = el && el.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; };
     if (S.goal === 10 && critic.active) { const f = stallFx[critic.stall]; return f.box ? { x: f.cx, y: f.box.y + f.box.h * 0.55 } : null; }
+    const ROW = { 6: [0, 'buy'], 7: [1, 'buy'], 8: [2, 'buy'], 9: [1, 'cook'], 12: [3, 'buy'], 13: [2, 'cook'], 14: [0, 'buy'], 16: [4, 'buy'], 18: [3, 'buy'] }[S.goal];
+    if (ROW && rows[ROW[0]]) {
+      if (curTab !== 'stalls') return at(document.querySelector('.tab[data-tab="stalls"]'));
+      const b = rows[ROW[0]][ROW[1]]; return b.classList.contains('ok') ? at(b) : null;
+    }
     if (S.goal === 11 || S.goal === 15) {
       if (curTab !== 'upgrades') return at(document.querySelector('.tab[data-tab="upgrades"]'));
       const b = S.goal === 15 ? document.querySelector('.ubuy[data-id="off_1"].ok') : [...document.querySelectorAll('.ubuy.ok')].find(x => !x.dataset.id.startsWith('off'));
@@ -1525,7 +1554,7 @@ function guideTarget() {
 function updateHand() {
   const tg = TRAILER ? null : guideTarget();
   hand.classList.toggle('hidden', !tg);
-  if (tg) { const l = Math.round(tg.x) + 'px', t = Math.round(tg.y) + 'px'; if (hand.style.left !== l) hand.style.left = l; if (hand.style.top !== t) hand.style.top = t; }
+  if (tg) { const l = Math.round(tg.x) + 'px', t = Math.round(Math.min(tg.y, H - 64)) + 'px'; if (hand.style.left !== l) hand.style.left = l; if (hand.style.top !== t) hand.style.top = t; }
 }
 
 function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
@@ -1538,10 +1567,11 @@ function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
   cb.onclick = close;
 }
 let toastT = 0, toastAge = 0; const toastQ = [];
-function showToast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.8; toastAge = 0; }
-function toast(msg) { // a new message waits until the current one has been readable for a moment
+function showToast(msg) { const t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); toastT = 2.4; toastAge = 0; }
+function toast(msg, now = false) { // a new message waits until the current one has been readable for a moment
   if (TRAILER) return;
-  if (toastT > 0 && toastAge < 1.6) { toastQ.push(msg); if (toastQ.length > 3) toastQ.shift(); return; }
+  if (now) { toastQ.length = 0; showToast(msg); return; }
+  if (toastT > 0 && toastAge < 1.2) { toastQ.push(msg); if (toastQ.length > 2) toastQ.shift(); return; }
   showToast(msg);
 }
 
@@ -1619,7 +1649,7 @@ function frame(now) {
   if (adPlaying) return;
   try { step(dt); render(dt, t); } catch (e) { console.error(e); }
   uiAcc += dt; saveAcc += dt;
-  if (toastT > 0) { toastT -= dt; toastAge += dt; if (toastQ.length && toastAge >= 1.6) showToast(toastQ.shift()); else if (toastT <= 0) $('toast').classList.add('hidden'); }
+  if (toastT > 0) { toastT -= dt; toastAge += dt; if (toastQ.length && toastAge >= 1.2) showToast(toastQ.shift()); else if (toastT <= 0) $('toast').classList.add('hidden'); }
   if (bump > 0) { moneyEl.style.transform = 'scale(' + (1 + bump * 0.12) + ')'; bump = Math.max(0, bump - dt * 5); if (!bump) moneyEl.style.transform = ''; }
   if (uiAcc > 0.1) applyIntro();
   placeStreetCards();
@@ -1656,7 +1686,7 @@ window.addEventListener('keydown', e => {
   }
   if (['ArrowUp', 'ArrowDown', ' '].includes(e.key) && e.target === document.body) e.preventDefault();
   if (e.key !== ' ' || e.repeat || !$('modal').classList.contains('hidden')) return;
-  if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow, .scard'))) return;
+  if (e.target !== document.body && !(e.target.tagName === 'BUTTON' && e.target.closest('#top, .tabs, #buyrow, .scard, #goal'))) return;
   e.preventDefault();
   if (lantern.active && lantern.t > 0.3 && lantern.x > area.x && lantern.x < area.x + area.w) { catchLantern(); return; }
   const i = critic.active ? critic.stall : S.stalls.findIndex(s => s.n > 0 && !s.cook);
