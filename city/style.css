@@ -1,0 +1,24 @@
+:root { --pink: #ff3fa4; --cyan: #2ff3ff; --gold: #ffd35a; --ink: #f4eefc; --dim: #a99cc4; --card: rgba(18, 10, 36, 0.86); --line: rgba(160, 120, 255, 0.35); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #07040f; color: var(--ink); font: 600 15px/1.3 system-ui, sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+#hud { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: flex-start; pointer-events: none; flex-wrap: wrap; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; display: flex; flex-direction: column; }
+.stat span { font-size: 1.35em; font-weight: 900; }
+.stat small { color: var(--cyan); font-size: 0.8em; }
+#goal { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px; min-width: 200px; flex: 0 1 320px; }
+.gl { color: var(--cyan); font-weight: 900; letter-spacing: 0.08em; font-size: 0.8em; }
+.bar { height: 6px; background: rgba(255, 255, 255, 0.1); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--pink)); transition: width 0.3s; }
+#tip { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: var(--card); border: 1px solid var(--gold); color: var(--gold); border-radius: 12px; padding: 7px 14px; max-width: min(92vw, 560px); text-align: center; pointer-events: none; opacity: 0; transition: opacity 0.25s; }
+#tip.on { opacity: 1; }
+#tools { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 6px; max-width: calc(100vw - 12px); }
+#tools button { font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.05); border: 1px solid transparent; border-radius: 11px; padding: 7px 12px; display: flex; flex-direction: column; align-items: center; cursor: pointer; min-width: 72px; }
+#tools button small { color: var(--gold); font-size: 0.8em; }
+#tools button.on { border-color: var(--pink); background: rgba(255, 63, 164, 0.18); box-shadow: 0 0 12px rgba(255, 63, 164, 0.45); }
+#tools button:disabled { opacity: 0.45; }
+#tools button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+@media (max-width: 520px) {
+  #tools button { min-width: 0; padding: 6px 7px; font-size: 13px; }
+  #goal { min-width: 0; flex-basis: 100%; }
+}

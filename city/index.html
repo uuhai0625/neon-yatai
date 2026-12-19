@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Neon City (prototype)</title>
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<canvas id="city" aria-label="Rainy neon district seen from above. Pick a building below, then tap a square to build."></canvas>
+
+<div id="hud">
+  <div class="stat"><span id="money">¥0</span><small id="rate">+¥0 / sec</small></div>
+  <div class="stat"><span id="pop">0</span><small>residents</small></div>
+  <div id="goal"><span class="gl">GOAL</span> <span id="goalText"></span><div class="bar"><i id="goalBar"></i></div></div>
+</div>
+
+<div id="tip" role="status"></div>
+
+<nav id="tools" aria-label="Build tools">
+  <button data-t="road"><b>Road</b><small>¥10</small></button>
+  <button data-t="house"><b>Housing</b><small>¥100</small></button>
+  <button data-t="power"><b>Power</b><small>¥250</small></button>
+  <button data-t="yatai"><b>Yatai Alley</b><small>¥200</small></button>
+  <button data-t="bull"><b>Remove</b><small>half back</small></button>
+</nav>
+
+<script src="city.js?v=1"></script>
+</body>
+</html>
