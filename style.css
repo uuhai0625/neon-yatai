@@ -189,3 +189,19 @@ body.trailer #street { width: 100vw; height: 100vh; object-fit: contain; }
 
 #boost { white-space: nowrap; }
 @media (max-aspect-ratio: 1/1) { .scard button { padding: 6px 8px; font-size: 14px; } }
+.pill.draw { border-color: var(--gold); color: var(--gold); box-shadow: 0 0 10px rgba(255, 211, 90, 0.45); }
+.fk { position: relative; height: 130px; display: flex; justify-content: center; align-items: center; }
+.drum { width: 96px; height: 96px; background: linear-gradient(135deg, #d9402e, #8a1c14); clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); display: grid; place-items: center; }
+.drum i { width: 34px; height: 34px; border-radius: 50%; background: #ffd35a; box-shadow: inset 0 0 0 6px #b37a10; }
+.drum.spin { animation: drumSpin 1.1s cubic-bezier(.3, .1, .3, 1); }
+@keyframes drumSpin { to { transform: rotate(1080deg); } }
+.ball { position: absolute; left: calc(50% + 40px); top: 70px; width: 26px; height: 26px; border-radius: 50%; opacity: 0; box-shadow: 0 0 14px rgba(255, 255, 255, 0.6); }
+.ball.out { animation: ballOut 0.5s ease-out forwards; }
+@keyframes ballOut { from { opacity: 1; transform: translate(-20px, -30px); } to { opacity: 1; transform: translate(14px, 22px); } }
+#fkTxt { min-height: 2.6em; }
+@media (prefers-reduced-motion: reduce) { .drum.spin, .ball.out { animation-duration: 0.01s; } }
+.fk .stand { position: absolute; top: 60px; width: 110px; height: 66px; background: linear-gradient(#6b3a1c, #3d1f0c); clip-path: polygon(18% 0, 82% 0, 100% 100%, 86% 100%, 50% 22%, 14% 100%, 0 100%); }
+.fk .drum { position: relative; }
+#fkTurn { font-size: 1.15em; padding: 10px 24px; }
+#mOk.ghost { background: transparent; color: var(--dim); border: 1px solid var(--line); box-shadow: none; font-size: 0.9em; }
+@media (max-aspect-ratio: 1/1) { .topbtns .pl { display: none; } .topbtns .pill { padding: 5px 10px; } }

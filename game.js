@@ -148,7 +148,7 @@ function freshState() {
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
     stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0, hashigo: 0 },
-    nt: { m: 0, n: 0, e: 0, h: 0, v: 0 }, // tonight: minutes since 18:00, nights done, stall sales, bar-hoppers, VIPs
+    nt: { m: 0, n: 0, e: 0, h: 0, v: 0, tk: 0, sp: null }, // tk: lucky-draw tickets, sp: tonight's special { i (-1 = all), x } // tonight: minutes since 18:00, nights done, stall sales, bar-hoppers, VIPs
     perks: [], perkOffer: null, perkPend: 0, ach: [], dishes: [], flags: {},
     daily: null, streak: 0, lastDay: '',
     boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
@@ -207,7 +207,8 @@ function stallMult(i) {
 function speedLevel(i) { const n = S.stalls[i].n; let k = 0; for (const t of SPEED_AT) if (n >= t) k++; return k; }
 const cycleTime = (i, raw = false) => STALLS[i].time / Math.pow(2, speedLevel(i)) / (!raw && lantern.speedUntil > perfNow() ? 5 : 1);
 const nextSpeedAt = i => SPEED_AT.find(t => S.stalls[i].n < t);
-const cycleRev = (i, gm = globalMult()) => STALLS[i].rev * S.stalls[i].n * stallMult(i) * gm;
+const specialMult = i => { const p = S.nt && S.nt.sp; return p && (p.i < 0 || p.i === i) ? p.x : 1; };
+const cycleRev = (i, gm = globalMult()) => STALLS[i].rev * S.stalls[i].n * stallMult(i) * specialMult(i) * gm;
 function incomePerSec(onlyCooked = true, gm = globalMult(), raw = false) {
   let t = 0;
   STALLS.forEach((_, i) => { const st = S.stalls[i]; if (st.n > 0 && (st.cook || !onlyCooked)) t += cycleRev(i, gm) / cycleTime(i, raw); });
@@ -528,11 +529,35 @@ function stepNight(dt, paused) {
 }
 function dawn() {
   const n = S.nt, pct = Math.min(0.3, 0.05 + 0.05 * n.h), bonus = Math.max(10, n.e * pct);
-  earn(bonus); n.n++;
-  toast('\u2600 Dawn! Night ' + n.n + ': sales ' + yen(n.e) + ', ' + n.h + ' bar-hopper' + (n.h === 1 ? '' : 's') + ' \u2192 dawn bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%)', true);
+  earn(bonus); n.n++; n.sp = null; n.tk = Math.min(3, (n.tk || 0) + 1); updateDrawBtn();
+  toast('\u2600 Dawn! ' + n.h + ' bar-hopper' + (n.h === 1 ? '' : 's') + ' \u2192 bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%) \u00b7 +1 Draw ticket', true);
   n.m = 0; n.e = 0; n.h = 0; n.v = 0;
   sfx.trophy(); dirty = true; save();
 }
+// ---------- Lucky draw (fukubiki): a free turn of the festival drum at each dawn; nothing is bet, nothing is bought ----------
+const DRAW_BALLS = [{ p: 0.06, col: '#ffd35a', name: 'Gold ball', x: 2, all: true }, { p: 0.24, col: '#ff4b6e', name: 'Red ball', x: 3 }, { p: 1, col: '#f4f1ea', name: 'White ball', x: 2 }];
+function updateDrawBtn() { const b = $('btnDraw'); if (!b) return; const n = (S.nt && S.nt.tk) || 0; b.classList.toggle('hidden', !n || !extrasOn()); $('drawN').textContent = n > 1 ? 'x' + n : ''; }
+function openDraw() {
+  if (!S.nt.tk) return;
+  showModal('Dawn Lucky Draw', '<div class="fk"><b class="stand"></b><div class="drum" id="fkDrum"><i></i></div><div class="ball" id="fkBall"></div></div>'
+    + '<p id="fkTxt">Turn the festival drum. The ball that drops picks tonight\u2019s special.</p><button class="claim" id="fkTurn">Turn the drum</button>', 'Later');
+  $('mOk').classList.add('ghost'); $('fkTurn').focus();
+  $('fkTurn').onclick = () => {
+    const owned = S.stalls.map((x, i) => x.n > 0 ? i : -1).filter(i => i >= 0);
+    let r = Math.random(), b = DRAW_BALLS[DRAW_BALLS.length - 1];
+    for (const x of DRAW_BALLS) { if (r < x.p) { b = x; break; } r -= x.p; }
+    const i = b.all ? -1 : owned[Math.floor(Math.random() * owned.length)];
+    S.nt.tk--; S.nt.sp = { i, x: b.x }; updateDrawBtn(); save(); dirty = true;
+    $('fkTurn').disabled = true; $('fkDrum').classList.add('spin'); sfx.buy();
+    setTimeout(() => {
+      const ball = $('fkBall'); if (!ball) return;
+      ball.style.background = 'radial-gradient(circle at 35% 30%, #fff, ' + b.col + ' 60%)'; ball.classList.add('out');
+      $('fkTxt').innerHTML = '<b>' + b.name + '!</b> Until dawn: ' + (i < 0 ? '<b>all stalls</b>' : '<b>' + STALLS[i].name + '</b>') + ' earn <b>x' + b.x + '</b>';
+      $('fkTurn').classList.add('hidden'); $('mOk').textContent = 'Back to the street'; $('mOk').classList.remove('ghost'); $('mOk').focus(); sfx.critic();
+    }, 1100);
+  };
+}
+const specialTag = () => { const p = S.nt.sp; return p ? '\u2605' + (p.i < 0 ? 'ALL' : STALLS[p.i].name.split(' ')[0].toUpperCase()) + ' x' + p.x + '  \u00b7  ' : ''; };
 function drawSky() { // dusk glow fades out, dawn light creeps in
   const m = S.nt.m; let a = 0, c0, c1;
   if (m < 90) { a = 1 - m / 90; c0 = '255,120,60'; c1 = '200,60,140'; }
@@ -1295,7 +1320,7 @@ function render(dt, t) {
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
   ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '700 14px system-ui, sans-serif'; ctx.textAlign = 'right';
-  const ck = extrasOn() && !TRAILER ? (lastTrain() ? 'LAST TRAIN  ' : '') + '\u263E ' + clockStr() + '  \u00b7  ' : '';
+  const ck = extrasOn() && !TRAILER ? (lastTrain() && !UI.portrait ? 'LAST TRAIN  ' : '') + specialTag() + '\u263E ' + clockStr() + '  \u00b7  ' : '';
   if (lastTrain() && ck) ctx.fillStyle = '#ff6fb0';
   ctx.fillText(ck + 'DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
   ctx.restore();
@@ -1670,6 +1695,7 @@ function applyIntro() {
   document.body.classList.toggle('nopanel', !f.panel);
   goalEl.classList.toggle('hidden', !f.goal);
   $('btnDaily').classList.toggle('hidden', !f.extras);
+  updateDrawBtn();
   document.querySelector('.tabs').classList.toggle('hidden', !f.tabs || !(f.signs || f.dist || f.coll));
   $('buyrow').classList.toggle('hidden', !f.buyx || curTab !== 'stalls');
   document.querySelectorAll('.bm').forEach(b => b.classList.toggle('hidden', (b.dataset.m === '100' || b.dataset.m === 'max') && !f.bmax));
@@ -1722,7 +1748,7 @@ function updateHand() {
 
 function showModal(title, html, ok = 'OK', onOk = null, cancel = '') {
   $('mTitle').textContent = title; $('mBody').innerHTML = html; $('mOk').textContent = ok;
-  $('mBody').onclick = null;
+  $('mBody').onclick = null; $('mOk').classList.remove('ghost');
   const cb = $('mCancel'); cb.classList.toggle('hidden', !cancel); cb.textContent = cancel || 'Cancel';
   $('modal').classList.remove('hidden'); gpSync();
   const close = () => { $('modal').classList.add('hidden'); gpSync(); };
@@ -1765,6 +1791,7 @@ function openDaily() {
   };
 }
 $('btnDaily').addEventListener('click', openDaily);
+$('btnDraw').addEventListener('click', () => { audioInit(); openDraw(); });
 function adsOk() { try { return !!(SDK && SDK.ad && SDK.environment !== 'disabled'); } catch (e) { return false; } }
 function adPause(on) {
   adPlaying = on; gpSync();
@@ -1780,7 +1807,7 @@ function showRewarded() {
     });
   } catch (e) { adPause(false); }
 }
-function soundLabels() { setText($('btnSound'), (S.mute ? '🔇' : '🔊') + ' Sound'); setText($('btnMusic'), (S.music ? '🎵' : '✕') + ' Music'); $('btnSound').classList.toggle('off', S.mute); $('btnMusic').classList.toggle('off', !S.music); }
+function soundLabels() { $('btnSound').innerHTML = (S.mute ? '🔇' : '🔊') + '<span class="pl"> Sound</span>'; $('btnMusic').innerHTML = (S.music ? '🎵' : '✕') + '<span class="pl"> Music</span>'; $('btnSound').classList.toggle('off', S.mute); $('btnMusic').classList.toggle('off', !S.music); }
 $('btnSound').addEventListener('click', () => { S.mute = !S.mute; audioInit(); setVolumes(); soundLabels(); save(); });
 $('btnMusic').addEventListener('click', () => { S.music = !S.music; audioInit(); setVolumes(); soundLabels(); save(); });
 
