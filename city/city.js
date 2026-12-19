@@ -60,12 +60,12 @@ for (const d of DISHES) { IMG['stall_' + d] = new Image(); IMG['stall_' + d].src
 const WALKERS = ['cust_a', 'cust_b', 'w_salaryman', 'w_courier', 'w_musician'];
 for (const k of WALKERS) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.webp'; }
 // painted buildings (Midjourney, cut out): three variants per kind so a street doesn't look copy-pasted
-const ART = { walkup: ['a', 'b', 'c'], machiya: ['a', 'b', 'c'], neon: ['a', 'b', 'c'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'] };
+const ART = { walkup: ['a', 'b', 'c', 'd', 'e', 'f'], machiya: ['a', 'b', 'c', 'd', 'e', 'f'], neon: ['a', 'b', 'c', 'd', 'e', 'f'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'] };
 for (const k in ART) for (const v of ART[k]) { const n = 'b_' + k + '_' + v; IMG[n] = new Image(); IMG[n].src = 'assets/' + n + '.webp'; }
 function artFor(kind, sd) { const vs = ART[kind]; if (!vs || !vs.length) return null; const im = IMG['b_' + kind + '_' + vs[sd % vs.length]]; return ok(im) ? im : null; }
 function drawArt(im, x, y, wMul, sd, dim) { // bottom-centre of the picture sits on the front corner of the square
   const w = tw * wMul, h = w * im.naturalHeight / im.naturalWidth * (0.93 + (sd % 5) * 0.035), cx = sx(x, y), by = sy(x, y) + th * 0.98;
-  ctx.save(); if (dim) ctx.globalAlpha = 0.72; ctx.translate(cx, by); if (sd % 2) ctx.scale(-1, 1); ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
+  ctx.save(); if (dim) ctx.globalAlpha = 0.72; ctx.translate(cx, by); if (((sd / 7) | 0) % 2) ctx.scale(-1, 1); /* not sd % 2: that would tie the mirror to the variant */ ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
   return { top: by - h, cx, by, w, h };
 }
 const ok = im => im && im.complete && im.naturalWidth > 0;
