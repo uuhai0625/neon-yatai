@@ -21,10 +21,11 @@ const B = {
   holo:    { cost: 1600, name: 'Holo Billboard' },
   capsule: { cost: 1300, name: 'Capsule Hotel' },
   pagoda:  { cost: 5000, name: 'Pagoda' },
+  koban:   { cost: 400,  name: 'Koban' },
   yagura:  { cost: 0,    name: 'Festival Yagura' }, // won at a festival, never bought
   find:    { cost: 0,    name: 'Landmark' },        // found in the fog when new land opens
 };
-const REACH_R = { power: 3, yatai: 2, neon: 2, station: 3, park: 1, sento: 2, arcade: 3, shrine: 2, office: 3, yagura: 2, konbini: 1, catcafe: 2, substation: 4, karaoke: 3, holo: 3, capsule: 3, pagoda: 3 };
+const REACH_R = { power: 3, yatai: 2, neon: 2, station: 3, park: 1, sento: 2, arcade: 3, shrine: 2, office: 3, yagura: 2, konbini: 1, catcafe: 2, substation: 4, karaoke: 3, holo: 3, capsule: 3, pagoda: 3, koban: 3 };
 const LAND0 = 12; // the open square in the middle; goals open more land around it
 const SKY_STEPS = [ // the skyline changes as the district grows
   { pop: 60,   k: 'drones', t: 'Delivery drones now fly over your district.' },
@@ -45,8 +46,13 @@ const NEWK = {
   karaoke:    { w: 0.78, glow: 'rgba(255,90,209,0.3)',  pow: 1, h: 3.2, g: '♪', edge: '#ff5ad1', c: ['#3a1f4a', '#25142f', '#1a0e22'] },
   holo:       { w: 0.85, glow: 'rgba(160,120,255,0.3)', pow: 1, h: 4.2, g: '◇', edge: '#b48cff', c: ['#2a2f3a', '#1c2029', '#14171e'] },
   capsule:    { w: 0.86, glow: 'rgba(255,211,140,0.25)', pow: 1, h: 4.6, g: '眠', edge: '#ffd38c', c: ['#c8ccd2', '#8c929a', '#6a7078'] },
+  koban:      { w: 0.85, glow: 'rgba(120,170,255,0.25)', pow: 0, h: 1.2, g: '警', edge: '#7fb0ff', c: ['#d8dce6', '#9aa2b4', '#767e90'] },
   pagoda:     { w: 0.9,  glow: 'rgba(255,190,90,0.3)',  pow: 0, h: 5.2, g: '塔', edge: '#ffbe5a', c: ['#4a2a22', '#341c16', '#26140f'] },
 };
+// what each building does to nearby homes: [reach, amount]. Noise and trouble make people unhappy; a konbini or koban keeps streets safe
+const NOISE = { power: [1, 1], substation: [1, 1.5], station: [1, 1], arcade: [2, 1], karaoke: [2, 1.5], holo: [2, 1], neon: [1, 0.5], yatai: [1, 0.5], office: [1, 0.5] };
+const CRIME = { yatai: [1, 0.5], arcade: [2, 1], karaoke: [2, 1], capsule: [2, 1], konbini: [2, -1], koban: [3, -2] };
+const MOOD0 = 2, LOUD_WHEN_LIT = ['arcade', 'karaoke', 'holo', 'neon', 'office'];
 const BIZ = { arcade: { pow: 2, r: 3, k: 0.06, max: 150 }, office: { pow: 3, r: 3, k: 0.1, max: 250 }, karaoke: { pow: 2, r: 3, k: 0.04, max: 200 }, capsule: { pow: 2, r: 0, k: 0, max: 0 } };
 const POWER_R = 3, POWER_CAP = 6, FOOD_R = 2, FOOD_CAP = 40, HYPE_R = 2, STATION_R = 3;
 const CAPS = [0, 8, 20, 40]; // residents per housing level: 1 = walk-up, 2 = neon block (needs a sign), 3 = tower (sign + station)
@@ -113,12 +119,13 @@ const ok = im => im && im.complete && im.naturalWidth > 0;
 
 // ---------- State ----------
 function fresh() {
-  const s = { money: 500, goal: 0, land: LAND0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0, lv: 1 })), tips: {}, unlocked: { look: 1, road: 1, house: 1, power: 1, yatai: 1, park: 1 },
+  const s = { money: 500, goal: 0, land: LAND0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0, lv: 1 })), tips: {}, unlocked: { look: 1, road: 1, house: 1, power: 1, yatai: 1, park: 1, koban: 1 },
     nt: { m: 0, n: 0, e: 0, rush: 0 }, rushes: 0, best: 0, fest: null, ev: null, evN: -1, wishes: [], wishT: 25, yagura: 0, joys: 0 };
   // a first street is already open, so the district is alive within seconds
   const o = (N - LAND0) / 2, put = (t, x, y, extra) => Object.assign(s.grid[(y + o) * N + x + o], { t }, extra || {});
   for (let x = 1; x <= 9; x++) put('road', x, 6);
   put('yatai', 4, 5, { dish: 'ramen' }); put('house', 3, 5, { pop: 4 }); put('house', 5, 5, { pop: 4 }); put('power', 4, 7); put('park', 6, 5);
+  s.ter = makeTerrain(M.district); fitTerrain(s);
   hideFinds(s);
   return s;
 }
@@ -162,10 +169,12 @@ const NOTES = [
   ['architect', 'Architect', 'Build every kind of building at least once', () => BUILDABLE.every(k => cnt('built_' + k)), 3],
   ['nights10', 'Night Owl', 'See 10 dawns', () => cnt('dawns') >= 10, 1],
   ['nights50', 'Never Sleeps', 'See 50 dawns', () => cnt('dawns') >= 50, 2],
+  ['bridge', 'River Crossing', 'Build a bridge over water', () => cnt('bridges') >= 1, 1],
+  ['calm', 'Quiet Streets', '300 residents with nobody unhappy', () => cnt('calm') >= 1, 2],
   ['move1', 'New Streets', 'Move to a second district', () => M.district >= 2, 2],
   ['move5', 'City Maker', 'Build 5 districts', () => M.district >= 5, 3],
 ];
-const BUILDABLE = ['road', 'house', 'power', 'yatai', 'park', 'neon', 'sento', 'arcade', 'station', 'shrine', 'office', 'konbini', 'catcafe', 'substation', 'karaoke', 'holo', 'capsule', 'pagoda'];
+const BUILDABLE = ['road', 'house', 'power', 'yatai', 'park', 'neon', 'sento', 'arcade', 'station', 'shrine', 'office', 'konbini', 'catcafe', 'substation', 'karaoke', 'holo', 'capsule', 'pagoda', 'koban'];
 const stars = () => NOTES.reduce((s, n) => s + (M.got[n[0]] ? n[4] : 0), 0), maxStars = NOTES.reduce((s, n) => s + n[4], 0);
 function checkNotes() {
   for (const n of NOTES) if (!M.got[n[0]] && n[3]()) { M.got[n[0]] = 1; noteToast(n); }
@@ -188,9 +197,31 @@ function moveDistrict() {
   if (!canMove()) return;
   const got = lanternsFor(); M.lanterns += got; M.district++; best('pop', totalPop());
   S = fresh(); S.money += 600 * perk('inv'); saveMeta(); save(); solve(); cam.set = false; layout(); walkers = []; hud(true);
-  tip('Welcome to ' + districtName() + '! You brought ' + got + ' Legend Lanterns: spend them in the Notebook on perks that last forever.', 10);
+  tip('Welcome to ' + districtName() + ', a district with ' + TER_KIND[(M.district - 1) % 4] + '! You brought ' + got + ' Legend Lanterns: spend them in the Notebook on perks that last forever.', 10);
   checkNotes();
 }
+
+// ---------- Land: rivers, hills and the sea change from district to district ----------
+const TER_KIND = ['a river', 'the sea', 'hills', 'canals'];
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function makeTerrain(d) { // 0 land, 1 river (roads cross as bridges), 2 hill (dearer, nice views), 3 sea (nothing)
+  const T = new Array(N * N).fill(0), rnd = rng(d * 7919 + 13), kind = (d - 1) % 4;
+  const river = (vert, base, ph) => { const c = k => Math.round(base + 1.4 * Math.sin(k * 0.45 + ph)); for (let k = 0; k < N; k++) for (let v = Math.min(c(k), c(k + 1)); v <= Math.max(c(k), c(k + 1)); v++) if (v >= 0 && v < N) T[vert ? k * N + v : v * N + k] = 1; };
+  const hill = (cx, cy, rad, v) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (Math.hypot(x - cx, y - cy) <= rad && !T[y * N + x]) T[y * N + x] = v; };
+  if (kind === 0) { river(true, 16 + Math.floor(rnd() * 2), rnd() * 6); hill(5 + rnd() * 3, 17 + rnd() * 3, 2.2, 2); }
+  if (kind === 1) { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (x >= 19 + Math.round(Math.sin(y * 0.6 + d) * 1.2)) T[y * N + x] = 3; river(false, 5 + Math.floor(rnd() * 2), rnd() * 6); hill(4 + rnd() * 3, 16 + rnd() * 3, 2, 2); }
+  if (kind === 2) { for (let k = 0; k < 4; k++) hill(3 + rnd() * 18, 3 + rnd() * 18, 2 + rnd() * 1.5, 2); hill(8 + rnd() * 8, 8 + rnd() * 8, 1, 1); }
+  if (kind === 3) { river(true, 6 + Math.floor(rnd() * 2), rnd() * 6); river(false, 16 + Math.floor(rnd() * 2), rnd() * 6); }
+  return T;
+}
+function fitTerrain(s) { // buildings never stand in water; an old road over water becomes a bridge
+  if (!Array.isArray(s.ter) || s.ter.length !== N * N) s.ter = makeTerrain(M.district);
+  s.ter = s.ter.map(v => ([0, 1, 2, 3].includes(v) ? v : 0));
+  s.grid.forEach((c, i) => { if (c.t && c.t !== 'road' && (s.ter[i] === 1 || s.ter[i] === 3)) s.ter[i] = 0; if (c.t === 'road' && s.ter[i] === 3) s.ter[i] = 1; });
+}
+const terAt = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? 0 : S.ter[y * N + x]);
+const wet = (x, y) => { const v = terAt(x, y); return v === 1 || v === 3; };
+const costAt = (t, x, y) => Math.round(costOf(t) * (terAt(x, y) === 2 ? 1.5 : wet(x, y) && t === 'road' ? 5 : 1));
 
 // ---------- Landmarks hidden in the fog ----------
 const FINDS = {
@@ -204,7 +235,7 @@ function hideFinds(s) { // a few landmarks wait in each ring of land that goals 
   const kinds = ['relic', 'cargo', 'pier', 'ruin', 'relic', 'pier', 'cargo'];
   let k = 0;
   for (const [lo, hi, n] of [[LAND0, 16, 2], [16, 20, 2], [20, 24, 3]]) {
-    const spots = ring(lo, hi).filter(([x, y]) => !s.grid[y * N + x].t).sort(() => Math.random() - 0.5), took = [];
+    const spots = ring(lo, hi).filter(([x, y]) => !s.grid[y * N + x].t && !(s.ter && (s.ter[y * N + x] === 1 || s.ter[y * N + x] === 3))).sort(() => Math.random() - 0.5), took = [];
     for (const [x, y] of spots) { if (took.length >= n) break; if (took.some(([a, b]) => Math.max(Math.abs(a - x), Math.abs(b - y)) < 3)) continue; took.push([x, y]); Object.assign(s.grid[y * N + x], { t: 'find', k: kinds[k++ % kinds.length], pop: 0, lv: 1 }); }
   }
   s.findsHidden = 1;
@@ -230,6 +261,7 @@ function load() {
     s.grid = d.grid.map(c => { const o = Object.assign({ t: null, pop: 0, lv: 1 }, c || {}); if (!B[o.t] || (o.t === 'find' && !FINDS[o.k])) o.t = null; o.pop = Number.isFinite(o.pop) ? o.pop : 0; o.lv = [1, 2, 3].includes(o.lv) ? o.lv : 1; return o; });
     for (const k of ['money', 'goal', 'rushes', 'best', 'land']) if (!Number.isFinite(s[k])) s[k] = f[k];
     s.land = Math.max(LAND0, Math.min(N, s.land));
+    fitTerrain(s);
     if (!s.findsHidden) hideFinds(s);
     if (!Array.isArray(s.wishes)) s.wishes = []; s.wishes = s.wishes.filter(w => w && Number.isFinite(w.x) && Number.isFinite(w.y));
     for (const k of ['wishT', 'yagura', 'evN', 'joys']) if (!Number.isFinite(s[k])) s[k] = f[k];
@@ -252,7 +284,7 @@ const clockStr = () => { const t = 18 * 60 + Math.floor(S.nt.m); return String(M
 // ---------- Simulation ----------
 let info = [], rate = 0, tiles = [];
 function roadNext(x, y) { return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const c = at(x + dx, y + dy); return c && c.t === 'road'; }); }
-let cov = {};
+let cov = {}, noiseF = new Float32Array(N * N), crimeF = new Float32Array(N * N);
 function solve() {
   tiles = S.grid.map((c, i) => ({ c, x: i % N, y: Math.floor(i / N), i }));
   info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false, hype: false, station: false, allow: 1, alley: null, grow: false, beauty: 0, capMul: 1, busy: 0 }));
@@ -292,9 +324,19 @@ function solve() {
     const a = feeders.filter(a => a.left >= need && dist(a, h) <= a.r).sort((p, q) => (p.kon - q.kon) || dist(p, h) - dist(q, h))[0]; // alleys first, the konbini takes who is left
     if (a) { a.left -= need; a.served += h.c.pop; info[h.i].food = true; info[h.i].alley = a; }
   }
+  // noise and trouble spread from buildings; people weigh them against a pleasant street and a view
+  noiseF = new Float32Array(N * N); crimeF = new Float32Array(N * N);
+  const spread = (F, o, d) => { if (!d) return; const [r, v] = d; for (let y = Math.max(0, o.y - r); y <= Math.min(N - 1, o.y + r); y++) for (let x = Math.max(0, o.x - r); x <= Math.min(N - 1, o.x + r); x++) if (x !== o.x || y !== o.y) F[y * N + x] += v; };
+  for (const o of tiles) { const t = o.c.t; if (!t) continue; if (!LOUD_WHEN_LIT.includes(t) || info[o.i].power) spread(noiseF, o, NOISE[t]); spread(crimeF, o, CRIME[t]); }
+  for (const h of houses) {
+    const f = info[h.i];
+    f.noise = noiseF[h.i]; f.crime = Math.max(0, crimeF[h.i]);
+    f.view = terAt(h.x, h.y) === 2 ? 1 : [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => wet(h.x + dx, h.y + dy)) ? 0.5 : 0;
+    f.mood = MOOD0 + Math.min(4, f.beauty) * 0.5 + f.view + (h.c.joy ? 1 : 0) - f.noise - f.crime;
+  }
   // a home only grows a floor if its plant and alley have room for the extra people
   for (const h of houses) {
-    const f = info[h.i]; if (!f.power || !f.food || h.c.lv >= f.allow) continue;
+    const f = info[h.i]; if (!f.power || !f.food || h.c.lv >= f.allow || f.mood < 0) continue;
     f.grow = nearPlant(h).some(p => p.left >= 1) && f.alley.left >= capOf(h, h.c.lv + 1) - capOf(h, h.c.lv);
   }
   const lt = lastTrain(), arcades = biz.filter(b => b.c.t === 'arcade' && info[b.i].power);
@@ -341,8 +383,9 @@ function solve() {
 const capOf = (h, lv) => Math.round(CAPS[lv] * ((info[h.i] && info[h.i].capMul) || 1));
 function houseTarget(h) {
   const f = info[h.i]; if (!f || !f.road) return 0;
-  if (f.power && f.food) return capOf(h, Math.min(h.c.lv, f.allow));
-  return f.power || f.food ? 3 : 0;
+  const m = f.mood < 0 ? Math.max(0.25, 1 + 0.25 * f.mood) : 1; // unhappy homes empty out
+  if (f.power && f.food) return Math.round(capOf(h, Math.min(h.c.lv, f.allow)) * m);
+  return f.power || f.food ? Math.round(3 * m) : 0;
 }
 let lvlFlash = [], brokeT = 0, landFlash = 0;
 function tick(dt) {
@@ -351,7 +394,9 @@ function tick(dt) {
     const f = info[h.i];
     if (h.c.lv > f.allow) h.c.lv = f.allow;
     // a home that lost power or food shrinks back a floor once its people have left
-    if (h.c.lv > 1 && (!f.power || !f.food) && h.c.pop <= capOf(h, h.c.lv - 1)) h.c.lv--;
+    if (h.c.lv > 1 && (!f.power || !f.food || f.mood < -1.5) && h.c.pop <= capOf(h, h.c.lv - 1)) h.c.lv--;
+    if (f.mood < 0 && !h.c.sad) { h.c.sad = 1; floatAt(h.x, h.y, f.noise >= f.crime ? '💢 too noisy' : '💢 unsafe', '#ff4b6e'); if (!S.tips.sad) { S.tips.sad = 1; tip('People are moving out: ' + (f.noise >= f.crime ? 'too noisy' : 'not safe') + '. Keep loud places away from homes, or add a park, a koban or a konbini. The Map button shows it.', 10); } }
+    else if (f.mood >= 0 && h.c.sad) delete h.c.sad;
     const tgt = houseTarget(h);
     h.c.pop = h.c.pop < tgt ? Math.min(tgt, h.c.pop + dt * (1 + tgt * 0.08)) : Math.max(tgt, h.c.pop - dt * 0.8);
     if (f.grow && h.c.pop >= capOf(h, h.c.lv) - 0.01) { // full and allowed: grows a floor
@@ -371,6 +416,7 @@ function tick(dt) {
   const pop = totalPop();
   if (pop > cnt('pop')) best('pop', pop);
   if (!cnt('hashigo3') && info.some(f => f.pals && f.pals.length >= 3)) bump('hashigo3');
+  if (!cnt('calm') && pop >= 300 && houses.every(h => info[h.i].mood >= 0)) bump('calm');
   for (const st of SKY_STEPS) if (pop >= st.pop && !S.tips['sky_' + st.k]) { S.tips['sky_' + st.k] = 1; tip(st.t, 6); sfx('grow'); }
   const rk = rankOf(pop); if (S.tips.rank !== rk) { if (S.tips.rank) { tip('Your district is now a ' + rk + '!', 6); sfx('goal'); } S.tips.rank = rk; }
   checkGoal();
@@ -503,16 +549,19 @@ function place(x, y, drag) {
   if (tool === 'bull') {
     if (!c.t) return;
     if (c.t === 'find') { if (!drag) tip('Landmarks found in the fog stay where they are.'); return; }
-    S.money += Math.floor(costOf(c.t) / COST_GROW / 2); Object.assign(c, { t: null, pop: 0, lv: 1 });
+    const back = Math.floor(costOf(c.t) / COST_GROW / 2); rec(y * N + x, back); S.money += back; Object.assign(c, { t: null, pop: 0, lv: 1 });
     for (const k of ['dish', 'word', 'rushN', 'famous']) delete c[k];
     sfx('remove'); save(); solve(); return;
   }
   if (!isOpen(x, y)) { if (!drag) tip('This land is not open yet. Goals open more land around the district.'); return; }
   if (c.t) { if (!drag && c.t !== tool) tip('Something is already here. Use Remove first.'); return; }
+  if (terAt(x, y) === 3) { if (!drag) tip('That is the sea. Nothing can be built on it.'); return; }
+  if (terAt(x, y) === 1 && tool !== 'road') { if (!drag) tip('That is water. Only a road can cross it, as a bridge.'); return; }
   if (tool === 'station' && S.grid.some(o => o.t === 'station')) { tip('One station per district.'); return; }
-  if (tool === 'yagura') { if (S.yagura < 1) { tip('Win a festival to get a Festival Yagura.'); return; } S.yagura--; Object.assign(c, { t: 'yagura', pop: 0, lv: 1 }); sfx('build'); solve(); explain(x, y); if (S.yagura < 1) tool = 'look'; save(); hud(); return; }
-  const cost = costOf(tool); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
-  S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 }); if (!cnt('built_' + tool)) bump('built_' + tool);
+  if (tool === 'yagura') { if (S.yagura < 1) { tip('Win a festival to get a Festival Yagura.'); return; } rec(y * N + x, 0); S.yagura--; Object.assign(c, { t: 'yagura', pop: 0, lv: 1 }); sfx('build'); solve(); explain(x, y); if (S.yagura < 1) tool = 'look'; save(); hud(); return; }
+  const cost = costAt(tool, x, y); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
+  rec(y * N + x, -cost); S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 }); if (!cnt('built_' + tool)) bump('built_' + tool);
+  if (tool === 'road' && wet(x, y)) { bump('bridges'); if (!S.tips.bridge) { S.tips.bridge = 1; tip('A bridge! Roads can cross water (5x the price).', 6); } }
   if (tool === 'yatai') { // a new alley prefers a dish its neighbours don't sell, so hashigo pairs come naturally
     const near = tiles.filter(o => o.c.t === 'yatai' && dist(o, { x, y }) <= FOOD_R).map(o => o.c.dish);
     const pool = DISHES.filter(d => !near.includes(d));
@@ -521,6 +570,22 @@ function place(x, y, drag) {
   }
   if (tool === 'neon') c.word = NEON_WORDS[Math.floor(Math.random() * NEON_WORDS.length)];
   sfx(tool === 'road' ? 'road' : 'build'); save(); solve(); if (!drag) explain(x, y);
+}
+// undo: the last tap or drag can be taken back for a short while, money and all
+let undoQ = null, undoNew = false;
+const undoStart = () => { undoNew = true; };
+function rec(i, money) {
+  if (undoNew) { undoQ = { cells: new Map(), money: 0, yag: S.yagura, t: 20 }; undoNew = false; }
+  if (!undoQ) return;
+  if (!undoQ.cells.has(i)) undoQ.cells.set(i, JSON.stringify(S.grid[i]));
+  undoQ.money += money; undoQ.t = 20;
+}
+function undo() {
+  if (!undoQ || undoQ.t <= 0) return;
+  if (S.money < undoQ.money) { tip('Not enough money to undo that removal.'); return; }
+  for (const [i, c] of undoQ.cells) S.grid[i] = JSON.parse(c);
+  S.money -= undoQ.money; S.yagura = undoQ.yag; undoQ = null;
+  sfx('remove'); solve(); save(); hud(); tip('Undone.', 2);
 }
 function explain(x, y) {
   const i = y * N + x, f = info[i], c = at(x, y);
@@ -555,7 +620,8 @@ function describe(x, y) {
   if (c.t === 'house') {
     const miss = [!f.road && 'a road', !f.power && 'power', !f.food && 'food'].filter(Boolean);
     const next = f.allow > c.lv ? (f.grow ? ' Growing a floor when full.' : ' Could grow, but its power plant or alley is full.') : c.lv === 1 ? ' A lit neon sign within 2 would let it grow.' : c.lv === 2 ? ' A station within 3 would make it a tower.' : '';
-    const extra = (f.beauty ? ' Pleasant street: rent +' + f.beauty * 25 + '%.' : '') + (f.capMul > 1 ? ' Sento nearby: +25% room.' : '');
+    const extra = (f.beauty ? ' Pleasant street: rent +' + f.beauty * 25 + '%.' : '') + (f.capMul > 1 ? ' Sento nearby: +25% room.' : '')
+      + ' Mood: ' + (f.mood >= 2 ? 'happy' : f.mood >= 0 ? 'okay' : 'unhappy, moving out') + (f.noise > 0 ? ' · noise -' + f.noise : '') + (f.crime > 0 ? ' · trouble -' + f.crime : '') + (f.view ? ' · view +' + f.view : '') + '.';
     tip([f.beauty >= 2 ? 'Machiya' : 'Walk-up', 'Neon block', 'Tower'][c.lv - 1] + ': ' + Math.floor(c.pop) + ' / ' + capOf({ i }, Math.min(c.lv, f.allow)) + ' residents.' + (miss.length ? ' Missing ' + miss.join(' and ') + '.' : next) + extra, 7);
   } else if (c.t === 'power') tip('Power plant: ' + (f.left != null ? f.left : POWER_CAP) + ' of ' + POWER_CAP + ' units free. Walk-ups use 1, neon blocks 2, towers 3. Each unit in use costs ¥' + UNIT_UPKEEP + '/sec.', 7);
   else if (c.t === 'neon') tip(f.power ? 'The ' + c.word + ' sign is lit.' : 'The sign is dark: no power within 3 squares.', 7);
@@ -708,6 +774,7 @@ function draw(t, dt) {
   const showReach = !!REACH_R[tool] || tool === 'house';
   const hv = hover && showReach ? hover : null;
   const R = REACH_R[tool];
+  const rcOf = t => RC[t] || 'rgba(200,180,255,0.22)';
   const RC = { power: 'rgba(47,243,255,0.22)', yatai: 'rgba(255,160,60,0.26)', neon: 'rgba(255,63,164,0.24)', station: 'rgba(255,211,90,0.2)', park: 'rgba(255,158,200,0.26)', shrine: 'rgba(255,90,90,0.22)', sento: 'rgba(120,200,255,0.24)', arcade: 'rgba(190,120,255,0.24)', office: 'rgba(120,170,255,0.22)' };
   later = [];
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -722,17 +789,24 @@ function draw(t, dt) {
       if ((x * 7 + y * 3) % 11 === 0) { const cx = sx(x, y), cy = sy(x, y) + th / 2; ctx.strokeStyle = 'rgba(47,243,255,' + (0.06 + 0.05 * Math.sin(t + x)) + ')'; ctx.beginPath(); ctx.moveTo(cx - tw * 0.2, cy); ctx.lineTo(cx + tw * 0.2, cy); ctx.stroke(); }
       continue;
     }
-    diamond(x, y); ctx.fillStyle = '#120c22'; ctx.fill(); ctx.strokeStyle = 'rgba(140,100,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+    const tr = S.ter[i];
+    diamond(x, y); ctx.fillStyle = tr === 1 ? '#0a2638' : tr === 3 ? '#061a30' : tr === 2 ? '#211740' : '#120c22'; ctx.fill(); ctx.strokeStyle = tr === 2 ? 'rgba(190,150,255,0.22)' : 'rgba(140,100,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+    if (tr === 1 || tr === 3) { const cx = sx(x, y), cy = sy(x, y) + th / 2, u = Math.sin(t * 1.4 + x * 1.3 + y * 0.7); ctx.strokeStyle = 'rgba(120,220,255,' + (0.14 + 0.1 * u) + ')'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - tw * 0.22 + u * 3, cy - th * 0.05); ctx.lineTo(cx + tw * 0.05 + u * 3, cy - th * 0.05); ctx.moveTo(cx - tw * 0.05 - u * 3, cy + th * 0.15); ctx.lineTo(cx + tw * 0.2 - u * 3, cy + th * 0.15); ctx.stroke(); if ((x * 5 + y * 3) % 4 === 0) { ctx.fillStyle = 'rgba(255,63,164,' + (0.1 + 0.06 * u) + ')'; ctx.beginPath(); ctx.ellipse(cx, cy, tw * 0.16, th * 0.1, 0, 0, 7); ctx.fill(); } }
+    if (tr === 2) { const cx = sx(x, y), cy = sy(x, y) + th / 2; ctx.strokeStyle = 'rgba(190,150,255,0.14)'; ctx.beginPath(); ctx.ellipse(cx, cy, tw * 0.3, th * 0.3, 0, 0, 7); ctx.ellipse(cx, cy, tw * 0.15, th * 0.15, 0, 0, 7); ctx.stroke(); }
     if (showReach && cov.yatai) {
       if (cov.yatai[i]) { diamond(x, y); ctx.fillStyle = 'rgba(255,160,60,0.13)'; ctx.fill(); }
       if (cov.power[i]) { diamond(x, y); ctx.fillStyle = 'rgba(47,243,255,0.08)'; ctx.fill(); }
-      if (R && tool !== 'power' && tool !== 'yatai' && cov[tool][i]) { diamond(x, y); ctx.fillStyle = RC[tool].replace(/[\d.]+\)$/, '0.1)'); ctx.fill(); }
+      if (R && tool !== 'power' && tool !== 'yatai' && cov[tool][i]) { diamond(x, y); ctx.fillStyle = rcOf(tool).replace(/[\d.]+\)$/, '0.1)'); ctx.fill(); }
     }
-    if (hv && R && dist(hv, { x, y }) <= R) { diamond(x, y); ctx.fillStyle = RC[tool]; ctx.fill(); }
+    if (hv && R && dist(hv, { x, y }) <= R) { diamond(x, y); ctx.fillStyle = rcOf(tool); ctx.fill(); }
+    const nz = hv && (NOISE[tool] || CRIME[tool]); // where this building would bring noise or trouble (red) or safety (blue)
+    if (nz && (x !== hv.x || y !== hv.y)) { const n = NOISE[tool], c2 = CRIME[tool], bad = (n && dist(hv, { x, y }) <= n[0]) || (c2 && c2[1] > 0 && dist(hv, { x, y }) <= c2[0]), good = c2 && c2[1] < 0 && dist(hv, { x, y }) <= c2[0]; if (bad || good) { diamond(x, y); ctx.strokeStyle = bad ? 'rgba(255,75,110,0.7)' : 'rgba(120,170,255,0.7)'; ctx.lineWidth = 1.5; ctx.stroke(); } }
+    if (mapMode) { const v = mapCol(i); if (v) { diamond(x, y); ctx.fillStyle = v; ctx.fill(); } }
   }
   if (landFlash > 0) { landFlash -= dt; ctx.fillStyle = 'rgba(255,211,90,' + Math.max(0, landFlash) * 0.15 + ')'; ctx.fillRect(0, 0, W, H); }
   badgeNear = hover;
-  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' || !isOpen(hover.x, hover.y) ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
+  const badSpot = p => tool === 'bull' || !isOpen(p.x, p.y) || terAt(p.x, p.y) === 3 || (terAt(p.x, p.y) === 1 && tool !== 'road');
+  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = badSpot(hover) ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
   canalBoats(t);
   stepWalkers(dt);
   hits = [];
@@ -741,9 +815,10 @@ function draw(t, dt) {
     for (const w of walkers) if (Math.floor(w.x + 0.5) + Math.floor(w.y + 0.5) === s) drawWalker(w);
   }
   for (const f of later) f();
+  if (MAPS[mapMode] === 'mood') for (const o of tiles) if (o.c.t === 'house' && onScreen(o.x, o.y) && info[o.i]) { const m = info[o.i].mood; glowDot(sx(o.x, o.y), sy(o.x, o.y) + th * 0.2, Math.max(4, tw * 0.09), m < 0 ? '#ff4b6e' : m < 2 ? '#ffd35a' : '#5aff9a', 10); }
   floats = floats.filter(f => (f.t += dt) < 1.8);
   for (const f of floats) { ctx.globalAlpha = Math.max(0, 1 - f.t / 1.8); ctx.font = '900 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,6,20,0.9)'; const fx = sx(f.x, f.y), fy = sy(f.x, f.y) - th - f.t * 34; ctx.strokeText(f.txt, fx, fy); ctx.fillStyle = f.col; ctx.fillText(f.txt, fx, fy); ctx.globalAlpha = 1; }
-  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' || !isOpen(hover.x, hover.y) ? 'rgba(255,75,110,0.9)' : 'rgba(255,211,90,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); } // again on top, so buildings in front can't hide it
+  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = badSpot(hover) ? 'rgba(255,75,110,0.9)' : 'rgba(255,211,90,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); } // again on top, so buildings in front can't hide it
   // level-up flashes
   lvlFlash = lvlFlash.filter(f => (f.t += dt) < 1.2);
   for (const f of lvlFlash) { const cx = sx(f.x, f.y), cy = sy(f.x, f.y) + th / 2; ctx.strokeStyle = 'rgba(255,211,90,' + (1 - f.t / 1.2) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(cx, cy, tw * (0.3 + f.t), th * (0.3 + f.t), 0, 0, 7); ctx.stroke(); }
@@ -783,11 +858,12 @@ function roofExtras(b, sd, t) {
 function drawTile(x, y, t) {
   const c = at(x, y), i = y * N + x, f = info[i] || {};
   if (!isOpen(x, y)) return;
-  if (!c.t) { if (isOpen(x, y)) lotDetails(x, y, t); return; }
+  if (!c.t) { if (isOpen(x, y) && !wet(x, y)) lotDetails(x, y, t); return; }
   let sd = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263); sd = Math.imul(sd ^ (sd >>> 13), 1274126177); sd = ((sd ^ (sd >>> 16)) >>> 0) % 97;
   if (c.t === 'road') {
     const busy = f.busy || 0;
     diamond(x, y); ctx.fillStyle = busy > 45 ? '#33243f' : '#28233e'; ctx.fill();
+    if (wet(x, y)) { ctx.strokeStyle = 'rgba(210,150,90,0.85)'; ctx.lineWidth = 2; ctx.stroke(); } // a bridge
     const cx = sx(x, y), cy = sy(x, y) + th / 2;
     ctx.strokeStyle = 'rgba(255,211,90,0.45)'; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2;
     const rx = (at(x + 1, y) || {}).t === 'road' || (at(x - 1, y) || {}).t === 'road', ry = (at(x, y + 1) || {}).t === 'road' || (at(x, y - 1) || {}).t === 'road';
@@ -1014,12 +1090,27 @@ function drawTile(x, y, t) {
     return;
   }
 }
+// map overlays: what reaches each square
+const MAPS = ['', 'power', 'food', 'noise', 'safety', 'mood'];
+const MAP_NAME = { power: 'Power', food: 'Food', noise: 'Noise', safety: 'Safety', mood: 'Mood' };
+const MAP_HELP = { power: 'Power map: blue squares get power.', food: 'Food map: orange squares are fed by an alley, green by a konbini.', noise: 'Noise map: the redder, the louder. Homes there get unhappy.', safety: 'Safety map: red is trouble, blue is safe (koban, konbini).', mood: 'Mood map: green happy, yellow okay, red moving out.' };
+let mapMode = 0;
+function mapCol(i) {
+  const m = MAPS[mapMode];
+  if (m === 'power') return (cov.power && cov.power[i]) || (cov.substation && cov.substation[i]) ? 'rgba(47,243,255,0.3)' : '';
+  if (m === 'food') return cov.yatai && cov.yatai[i] ? 'rgba(255,160,60,0.32)' : cov.konbini && cov.konbini[i] ? 'rgba(120,255,180,0.25)' : '';
+  if (m === 'noise') return noiseF[i] > 0 ? 'rgba(255,75,110,' + Math.min(0.65, 0.16 * noiseF[i]) + ')' : '';
+  if (m === 'safety') return crimeF[i] > 0 ? 'rgba(255,75,110,' + Math.min(0.6, 0.2 * crimeF[i]) + ')' : crimeF[i] < 0 ? 'rgba(90,150,255,' + Math.min(0.5, 0.15 * -crimeF[i]) + ')' : '';
+  if (m === 'mood') return 'rgba(0,0,0,0.25)';
+  return '';
+}
 function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
 let badgeNear = null;
 let later = []; // drawn after all buildings
 function warn(...a) { later.push(() => warnNow(...a)); }
 function badge(...a) { later.push(() => badgeNow(...a)); }
 function warnNow(x, y, txt, tx, ty) {
+  if (photo) return;
   const full = tw >= 70 || tool === 'look' || (badgeNear && Math.abs(badgeNear.x - tx) + Math.abs(badgeNear.y - ty) <= 2);
   if (full) { if (badgeNear && Math.abs(badgeNear.x - tx) + Math.abs(badgeNear.y - ty) <= 1) { diamond(tx, ty); ctx.strokeStyle = 'rgba(255,75,110,0.8)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(sx(tx, ty), sy(tx, ty) + th / 2); ctx.stroke(); } return badgeNow(x, y, txt, '#ff4b6e'); } // near the pointer: show which square it belongs to
   ctx.fillStyle = '#ff4b6e'; ctx.beginPath(); ctx.arc(x, y - 8, 5.5, 0, 7); ctx.fill();
@@ -1281,7 +1372,7 @@ function hud(force) {
   $('rate').style.color = rate < 0 ? '#ff4b6e' : '';
   const p = totalPop(); $('pop').textContent = p; $('rank').textContent = 'residents · ' + rankOf(p);
   $('clock').textContent = clockStr();
-  $('clockSub').textContent = lastTrain() ? 'LAST TRAIN' : S.fest ? (S.fest.done ? 'FEST ★ done!' : 'FEST ' + yen(S.nt.e) + '/' + yen(S.fest.target)) : 'night ' + (S.nt.n + 1) + ' · fest ' + (festIn() === 1 ? 'next' : 'in ' + festIn());
+  $('clockSub').textContent = speed === 0 ? 'PAUSED' : lastTrain() ? 'LAST TRAIN' : S.fest ? (S.fest.done ? 'FEST ★ done!' : 'FEST ' + yen(S.nt.e) + '/' + yen(S.fest.target)) : 'night ' + (S.nt.n + 1) + ' · fest ' + (festIn() === 1 ? 'next' : 'in ' + festIn());
   $('clockBox').classList.toggle('lt', lastTrain()); $('clockBox').classList.toggle('fest', !!S.fest && !lastTrain());
   const ev = S.ev; $('ev').classList.toggle('hidden', !ev);
   if (ev) { $('ev').className = 'ev ' + ev.k; $('ev').textContent = { blackout: '⚡ Blackout! tap the dark plant', vip: '★ Celebrity in town! find the gold glow', rain: '☂ Downpour: alleys x1.5, rush tips x2' }[ev.k] + ' · ' + Math.ceil(ev.t) + 's'; }
@@ -1297,6 +1388,9 @@ function hud(force) {
     if (force && t === newBtn) { b.classList.add('new'); setTimeout(() => b.classList.remove('new'), 3500); }
   });
   $('btnMute').textContent = muted ? 'Sound off' : 'Sound on';
+  $('btnSpeed').textContent = ['⏸ Paused', '▶ x1', '▶▶ x2', '▶▶▶ x3'][speed];
+  $('btnMap').textContent = mapMode ? 'Map: ' + MAP_NAME[MAPS[mapMode]] : 'Map';
+  $('btnUndo').classList.toggle('hidden', !undoQ || undoQ.t <= 0);
   $('btnBook').textContent = '📖 ' + stars() + '★' + (canMove() ? ' · Move!' : '');
   if (canMove() && !S.tips.move) { S.tips.move = 1; tip('Your district is famous! Open the Notebook to move to a new district and earn Legend Lanterns (perks that last forever).', 9); }
   if (force) { newBtn = null; layout(); }
@@ -1325,13 +1419,29 @@ const HELP = {
   holo: 'A holo billboard is a big neon sign: housing within 3 squares can grow. Uses 2 power.',
   capsule: 'A capsule hotel earns a little, and a lot within 3 of a station after the last train. Uses 2 power.',
   pagoda: 'A pagoda makes homes within 3 very pleasant and alleys within 3 earn +20%.',
+  koban: 'A koban (police box) keeps streets within 3 safe, so homes near alleys and arcades stay happy.',
 };
-const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1, park: 1, sento: 1, arcade: 1, shrine: 1, office: 1, konbini: 1, catcafe: 1, substation: 1, karaoke: 1, holo: 1, capsule: 1, pagoda: 1 };
+const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1, park: 1, sento: 1, arcade: 1, shrine: 1, office: 1, konbini: 1, catcafe: 1, substation: 1, karaoke: 1, holo: 1, capsule: 1, pagoda: 1, koban: 1 };
 document.querySelectorAll('#tools button').forEach(b => b.addEventListener('click', () => {
   tool = b.dataset.t; pending = null;
-  if (!S.tips[tool]) { S.tips[tool] = 1; tip(HELP[tool], 7); }
+  if (!S.tips[tool]) { S.tips[tool] = 1; tip(HELP[tool] + (NOISE[tool] || (CRIME[tool] && CRIME[tool][1] > 0) ? ' It is loud: homes close by get unhappy (red outline).' : ''), 8); }
   hud();
 }));
+// speed, map, undo and photo mode
+let speed = 1, photo = false;
+$('btnSpeed').addEventListener('click', () => { speed = (speed + 1) % 4; hud(); });
+$('btnMap').addEventListener('click', () => { mapMode = (mapMode + 1) % MAPS.length; if (mapMode) tip(MAP_HELP[MAPS[mapMode]], 5); hud(); });
+$('btnUndo').addEventListener('click', undo);
+function setPhoto(on) { photo = on; document.body.classList.toggle('photo', on); hover = null; pending = null; if (on) { mapMode = 0; $('photoDone').focus(); } else hud(true); }
+$('btnPhoto').addEventListener('click', () => setPhoto(true));
+$('photoDone').addEventListener('click', () => setPhoto(false));
+$('photoSave').addEventListener('click', () => cv.toBlob(b => { if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'neon-city.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }));
+addEventListener('keydown', e => {
+  if (!$('rush').classList.contains('hidden') || !$('book').classList.contains('hidden')) return;
+  if (e.key === ' ' && e.target === document.body) { e.preventDefault(); speed = speed ? 0 : 1; hud(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (e.key === 'Escape' && photo) setPhoto(false);
+});
 $('btnMute').addEventListener('click', () => { muted = !muted; localStorage.setItem('neoncity_mute', muted ? '1' : '0'); hud(); });
 $('btnZin').addEventListener('click', () => zoomAt(1.25, W / 2, H / 2));
 $('btnZout').addEventListener('click', () => zoomAt(0.8, W / 2, H / 2));
@@ -1347,8 +1457,8 @@ function tapAt(p, e) {
   if (c.t === 'yatai' && tool !== 'bull') { openRush(p.x, p.y); return; } // alleys open their rush from any tool
   const w = S.wishes.find(w => w.x === p.x && w.y === p.y); if (w && tool !== 'bull') { tip('Wish: "' + wishText(w) + '" Grant it for a thank-you and 25% more rent.', 7); return; }
   // on touch there is no hover: the first tap previews the reach, the second builds
-  if (e.pointerType === 'touch' && REACH[tool] && !c.t && !(pending && pending.x === p.x && pending.y === p.y)) { pending = p; hover = p; tip('Tap again to build ' + B[tool].name + ' here (' + yen(costOf(tool)) + ').', 4); return; }
-  pending = null; place(p.x, p.y);
+  if (e.pointerType === 'touch' && REACH[tool] && !c.t && !(pending && pending.x === p.x && pending.y === p.y)) { pending = p; hover = p; tip('Tap again to build ' + B[tool].name + ' here (' + yen(costAt(tool, p.x, p.y)) + ').', 4); return; }
+  pending = null; undoStart(); place(p.x, p.y);
 }
 let fixAt = null; // where the FIX badge was drawn, so tapping the badge works even when a stall stands in front of the plant
 function vipAt(px, py) { const v = walkers.find(w => w.vip); if (!v || !v.sx) return false; return Math.hypot(px - v.sx, py - (v.sy - th * 0.6)) < Math.max(22, tw * 0.4); }
@@ -1360,7 +1470,7 @@ cv.addEventListener('pointerdown', e => {
   const [px, py] = local(e), p0 = pick(px, py), p = tool === 'road' || tool === 'bull' ? p0 : pickTap(px, py, p0); hover = p; panned = false;
   down = { x: px, y: py, cx: cam.x, cy: cam.y, p };
   painting = !!p && (tool === 'road' || tool === 'bull') && !(at(p.x, p.y).t === 'yatai' && tool === 'road');
-  if (painting) { lastPaint = p; place(p.x, p.y); hud(); }
+  if (painting) { lastPaint = p; undoStart(); place(p.x, p.y); hud(); }
 });
 cv.addEventListener('pointermove', e => {
   if (pts.has(e.pointerId)) pts.set(e.pointerId, local(e));
@@ -1387,7 +1497,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) save(
 let last = performance.now(), saveT = 0, hudT = 0;
 function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
-  if ($('rush').classList.contains('hidden')) tick(dt); else stepRush(dt); // the district waits while you cook
+  if (!$('rush').classList.contains('hidden')) stepRush(dt); // the district waits while you cook
+  else for (let k = 0; k < speed; k++) tick(dt);
+  if (undoQ && (undoQ.t -= dt) <= 0) { undoQ = null; hud(); }
   if ((hudT += dt) > 0.2) { hudT = 0; hud(); }
   if ((saveT += dt) > 5) { saveT = 0; save(); }
   if (tipT > 0 && (tipT -= dt) <= 0) $('tip').classList.remove('on');

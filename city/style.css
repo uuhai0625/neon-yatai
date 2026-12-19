@@ -47,8 +47,8 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 #rushStalls button:disabled { opacity: 0.5; }
 .go { margin-top: 12px; font: inherit; font-weight: 900; font-size: 1.1em; border: 0; border-radius: 12px; padding: 10px 22px; background: linear-gradient(90deg, var(--gold), #ff9a3c); color: #2a1300; cursor: pointer; }
 @media (max-width: 599px) {
-  #tools { flex-wrap: wrap; justify-content: center; width: calc(100vw - 12px); overflow: visible; }
-  #tools button { min-width: 0; flex: 1 1 calc(20% - 6px); padding: 4px 2px; font-size: 12px; }
+  #tools { flex-wrap: nowrap; justify-content: flex-start; width: calc(100vw - 12px); overflow-x: auto; scrollbar-width: none; }
+  #tools button { min-width: 62px; flex: 0 0 auto; padding: 4px 4px; font-size: 12px; }
   #goal { flex-basis: 100%; }
   #rushStalls button img { height: 70px; }
 }
@@ -56,12 +56,17 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 #side { position: fixed; right: 10px; top: 84px; display: flex; flex-direction: column; gap: 6px; }
 #side button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-width: 40px; min-height: 40px; padding: 4px 8px; cursor: pointer; }
 #side #btnZin, #side #btnZout { font-size: 1.3em; font-weight: 900; }
-#side #btnMute { font-size: 0.75em; }
+#side #btnMute, #side #btnSpeed, #side #btnMap, #side #btnUndo, #side #btnPhoto { font-size: 0.75em; }
+body.photo #hud, body.photo #tools, body.photo #side, body.photo #tip, body.photo #note { display: none !important; }
+#photoBar { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: none; gap: 8px; }
+body.photo #photoBar { display: flex; }
+#photoBar button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+#photoBar button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 #side button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 #rushWant { position: absolute; left: calc(50% + 34px); top: 68px; width: 64px; text-align: center; font-weight: 900; color: var(--gold); font-size: 0.9em; }
 #rushStalls.lock button { opacity: 0.45; }
 .no { display: block; margin: 8px auto 0; font: inherit; background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 6px 14px; cursor: pointer; }
-@media (max-width: 599px) { #side { top: auto; bottom: calc(var(--toolsH, 100px) + 16px); flex-direction: row; } #tip { bottom: calc(var(--toolsH, 100px) + 66px); } }
+@media (max-width: 599px) { #side { top: auto; bottom: calc(var(--toolsH, 100px) + 16px); flex-direction: row; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; left: 10px; scrollbar-width: none; } #side button { min-height: 34px; flex: 0 0 auto; } #tip { bottom: calc(var(--toolsH, 100px) + 66px); } }
 #clockBox.fest { border-color: var(--gold); box-shadow: 0 0 14px rgba(255, 211, 90, 0.5); }
 #clockBox.fest small { color: var(--gold); }
 .ev { flex: 0 1 auto; max-width: min(100%, 460px); border-radius: 12px; padding: 6px 12px; font-weight: 900; background: var(--card); border: 1px solid var(--gold); color: var(--gold); animation: evp 1s ease-in-out infinite alternate; }

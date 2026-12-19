@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Neon City (prototype)</title>
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11b">
 </head>
 <body>
 <canvas id="city" aria-label="Rainy neon district seen from above. Pick a building below, then tap a square to build."></canvas>
@@ -22,10 +22,15 @@
   <button id="btnZin" aria-label="Zoom in">+</button>
   <button id="btnZout" aria-label="Zoom out">&minus;</button>
   <button id="btnMute" aria-label="Sound on or off">Sound on</button>
+  <button id="btnSpeed" aria-label="Pause or speed up time">▶ x1</button>
+  <button id="btnMap" aria-label="Map overlay: power, food, noise, safety, mood">Map</button>
+  <button id="btnUndo" class="hidden" aria-label="Undo the last build or removal">↶ Undo</button>
+  <button id="btnPhoto" aria-label="Photo mode: hide the buttons">Photo</button>
   <button id="btnBook" aria-label="Night Notebook: pages, perks and moving to a new district">📖</button>
 </div>
 
 <div id="tip" role="status"></div>
+<div id="photoBar"><button id="photoSave">Save picture</button><button id="photoDone">Done</button></div>
 <div id="note" role="status"></div>
 
 <nav id="tools" aria-label="Build tools">
@@ -35,6 +40,7 @@
   <button data-t="power"><b>Power</b><small></small></button>
   <button data-t="yatai"><b>Yatai</b><small></small></button>
   <button data-t="park"><b>Park</b><small></small></button>
+  <button data-t="koban"><b>Koban</b><small></small></button>
   <button data-t="neon"><b>Neon</b><small></small></button>
   <button data-t="sento"><b>Sento</b><small></small></button>
   <button data-t="arcade"><b>Arcade</b><small></small></button>
@@ -76,6 +82,6 @@
   </div>
 </div>
 
-<script src="city.js?v=10"></script>
+<script src="city.js?v=11b"></script>
 </body>
 </html>
