@@ -62,3 +62,10 @@ canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: non
 #rushStalls.lock button { opacity: 0.45; }
 .no { display: block; margin: 8px auto 0; font: inherit; background: none; border: 1px solid var(--line); color: var(--dim); border-radius: 10px; padding: 6px 14px; cursor: pointer; }
 @media (max-width: 599px) { #side { top: auto; bottom: calc(var(--toolsH, 100px) + 16px); flex-direction: row; } #tip { bottom: calc(var(--toolsH, 100px) + 66px); } }
+#clockBox.fest { border-color: var(--gold); box-shadow: 0 0 14px rgba(255, 211, 90, 0.5); }
+#clockBox.fest small { color: var(--gold); }
+.ev { flex: 0 1 auto; max-width: min(100%, 460px); border-radius: 12px; padding: 6px 12px; font-weight: 900; background: var(--card); border: 1px solid var(--gold); color: var(--gold); animation: evp 1s ease-in-out infinite alternate; }
+.ev.blackout { border-color: #ff4b6e; color: #ff4b6e; }
+.ev.rain { border-color: var(--cyan); color: var(--cyan); }
+@keyframes evp { to { box-shadow: 0 0 16px currentColor; } }
+@media (prefers-reduced-motion: reduce) { .ev { animation: none; } }
