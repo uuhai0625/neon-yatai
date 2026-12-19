@@ -148,6 +148,7 @@ function freshState() {
     stalls: STALLS.map((_, i) => ({ n: i === 0 ? 1 : 0, cook: false, prog: 0, run: false })),
     ups: [], goal: 0,
     stats: { cycles: 0, buys: 0, critics: 0, playSec: 0, taps: 0, bestCombo: 0, lanterns: 0, hashigo: 0 },
+    nt: { m: 0, n: 0, e: 0, h: 0, v: 0 }, // tonight: minutes since 18:00, nights done, stall sales, bar-hoppers, VIPs
     perks: [], perkOffer: null, perkPend: 0, ach: [], dishes: [], flags: {},
     daily: null, streak: 0, lastDay: '',
     boostUntil: 0, lastSave: Date.now(), mute: false, music: true, buyMode: '1',
@@ -163,6 +164,7 @@ function load() {
     const d = JSON.parse(raw), f = freshState();
     const s = Object.assign(f, d);
     s.stats = Object.assign(freshState().stats, d.stats || {});
+    s.nt = Object.assign(freshState().nt, d.nt || {});
     s.stalls = STALLS.map((_, i) => Object.assign({ n: 0, cook: false, prog: 0, run: false }, (d.stalls || [])[i] || {}));
     if (typeof s.music !== 'boolean') s.music = true;
     if (!Array.isArray(s.perks)) s.perks = [];
@@ -416,6 +418,8 @@ const ACHS = [
     .map(([v, n]) => ({ id: 'vip' + v, name: n, t: 'Serve ' + v + ' VIP critic' + (v > 1 ? 's' : ''), c: () => S.stats.critics >= v })),
   ...[[1, 'Shime Ramen'], [10, 'Bar-Hop Regular'], [50, 'Night Crawler']]
     .map(([v, n]) => ({ id: 'hop' + v, name: n, t: 'Walk ' + v + ' night-out regular' + (v > 1 ? 's' : '') + ' to the closing ramen', c: () => (S.stats.hashigo || 0) >= v })),
+  ...[[1, 'First Light'], [10, 'Night Owl'], [50, 'A Thousand Nights']]
+    .map(([v, n]) => ({ id: 'dawn' + v, name: n, t: 'Keep your street open until dawn ' + v + ' time' + (v > 1 ? 's' : ''), c: () => S.nt.n >= v })),
   ...[[1, 'Lucky Light'], [10, 'Lantern Chaser'], [50, 'Lantern Collector']]
     .map(([v, n]) => ({ id: 'lan' + v, name: n, t: 'Catch ' + v + ' golden lantern' + (v > 1 ? 's' : ''), c: () => S.stats.lanterns >= v })),
   { id: 'combo25', name: 'Hot Hands', t: 'Reach a x1.50 combo', c: () => S.stats.bestCombo >= 25 },
@@ -488,7 +492,7 @@ function spawnCritic() {
 function serveCritic() {
   if (critic.left > VIP_TIME - 2) secret('perfect');
   const c = critic.cust; critic.active = false; critic.next = nextCritic();
-  S.stats.critics++; sfx.critic(); if (c) leaveCustomer(c, true);
+  S.stats.critics++; S.nt.v++; sfx.critic(); if (c) leaveCustomer(c, true);
   unstepAside(critic.stall);
   const fx = stallFx[critic.stall];
   if (Math.random() < 0.5 || baseIncome() < 1) {
@@ -507,7 +511,37 @@ function unstepAside(i) { if (i >= 0) queues[i].forEach(x => { if (x.slot === 3)
 // ---------- Hashigo: a night-out regular who hops from stall to stall and always ends with ramen ----------
 const HOP_TAPS = 3, HOP_TIME = 10;
 const hop = { active: false, route: [], k: 0, need: 0, left: 0, cust: null, walk: null, next: perfNow() + 20e3 };
-const nextHop = () => perfNow() + 45e3 + Math.random() * 40e3;
+const nextHop = () => perfNow() + (lastTrain() ? 9e3 + Math.random() * 7e3 : 45e3 + Math.random() * 40e3); // the last-train hour sends many more
+// ---------- One night: the clock runs 18:00 -> 05:00, the last train fills the street, dawn sums up the night ----------
+const NIGHT_SEC = 420, NIGHT_MIN = 660, LT0 = 330, LT1 = 390; // 7 min a night; last train 23:30-0:30
+const lastTrain = () => S.nt.m >= LT0 && S.nt.m < LT1;
+const clockStr = () => { const t = 18 * 60 + Math.floor(S.nt.m); return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
+function stepNight(dt, paused) {
+  if (paused || TRAILER || !extrasOn()) return;
+  const was = S.nt.m; S.nt.m += dt * NIGHT_MIN / NIGHT_SEC;
+  if (was < 20 && S.nt.m >= 20 && secret('nightIntro')) toast('\u263E Each night runs 18:00 \u2192 5:00 (bottom right). At dawn you get a bonus, bigger with every bar-hopper.');
+  if (was < LT0 && S.nt.m >= LT0 && S.stalls.filter(x => x.n > 0).length >= 2) {
+    toast('Last train! Bar-hoppers pour into the street until 0:30');
+    if (!hop.active) hop.next = Math.min(hop.next, perfNow() + 3e3);
+  }
+  if (S.nt.m >= NIGHT_MIN) dawn();
+}
+function dawn() {
+  const n = S.nt, pct = Math.min(0.3, 0.05 + 0.05 * n.h), bonus = Math.max(10, n.e * pct);
+  earn(bonus); n.n++;
+  toast('\u2600 Dawn! Night ' + n.n + ': sales ' + yen(n.e) + ', ' + n.h + ' bar-hopper' + (n.h === 1 ? '' : 's') + ' \u2192 dawn bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%)', true);
+  n.m = 0; n.e = 0; n.h = 0; n.v = 0;
+  sfx.trophy(); dirty = true; save();
+}
+function drawSky() { // dusk glow fades out, dawn light creeps in
+  const m = S.nt.m; let a = 0, c0, c1;
+  if (m < 90) { a = 1 - m / 90; c0 = '255,120,60'; c1 = '200,60,140'; }
+  else if (m > 560) { a = (m - 560) / 100; c0 = '120,170,255'; c1 = '255,150,180'; }
+  if (a <= 0 || !extrasOn()) return;
+  const g = ctx.createLinearGradient(0, area.y, 0, area.y + area.h * 0.6);
+  g.addColorStop(0, 'rgba(' + c0 + ',' + (0.38 * a) + ')'); g.addColorStop(0.5, 'rgba(' + c1 + ',' + (0.16 * a) + ')'); g.addColorStop(1, 'rgba(' + c1 + ',0)');
+  ctx.fillStyle = g; ctx.fillRect(area.x, area.y, area.w, area.h * 0.6);
+}
 function spawnHop() {
   const others = S.stalls.map((s, i) => s.n > 0 && i !== 0 ? i : -1).filter(i => i >= 0);
   if (!others.length || S.stalls[0].n <= 0) { hop.next = perfNow() + 10e3; return; }
@@ -539,7 +573,7 @@ function serveHop() {
     return;
   }
   const v = Math.max(100, baseIncome() * 12 * hop.route.length) * (1 + 0.5 * perkLv('vip'));
-  earn(v); S.stats.hashigo = (S.stats.hashigo || 0) + 1;
+  earn(v); S.stats.hashigo = (S.stats.hashigo || 0) + 1; S.nt.h++;
   toast('Shime ramen! The night out ends happy: +' + yen(v));
   if (fx.box) { floatText('+' + yen(v), fx.cx, fx.ftop, '#2ff3ff', 1.6); coinBurst(fx.cx, fx.box.y + fx.box.h * 0.8, 8); }
   sfx.critic(); if (c) { queues[i].push(c); leaveCustomer(c, true); }
@@ -740,7 +774,7 @@ function moveDistrict() {
   const g = fameGain();
   if (g < MIN_MOVE) return;
   const keep = { fame: S.fame + g, district: S.district + 1, allEarned: S.allEarned, stats: S.stats, daily: S.daily,
-    streak: S.streak, lastDay: S.lastDay, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil,
+    streak: S.streak, lastDay: S.lastDay, nt: S.nt, mute: S.mute, music: S.music, buyMode: S.buyMode, goal: S.goal, boostUntil: S.boostUntil,
     perks: S.perks, ach: S.ach, dishes: S.dishes, flags: S.flags, perkPend: 0, perkOffer: null };
   const offer = S.perkOffer || rollPerks();
   if (offer.length) { keep.perkOffer = offer; keep.perkPend = (S.perkPend || 0) + 1; }
@@ -767,7 +801,7 @@ function step(dt) {
         st.tapCarry = extra; st.prog = extra; if (extra <= 0) { st.run = false; st.prog = 0; }
       }
       const v = cycleRev(i, gm) * cycles;
-      earn(v); S.stats.cycles += cycles;
+      earn(v); S.stats.cycles += cycles; S.nt.e += v;
       served(i, v);
     }
   });
@@ -777,7 +811,7 @@ function step(dt) {
   if (paused) { if (!critic.active) critic.next = Math.max(critic.next, perfNow() + 5e3); }
   else if (critic.active) { critic.left -= dt; if (critic.left <= 0) missCritic(); }
   else if (perfNow() > critic.next && S.stats.taps > 3 && !TRAILER && extrasOn() && !hop.active) spawnCritic();
-  if (!TRAILER) stepHop(dt, paused);
+  if (!TRAILER) { stepHop(dt, paused); stepNight(dt, paused); }
   if (lantern.active) {
     if (!paused) { lantern.t += dt; lantern.x += lantern.vx * dt; lantern.y = lantern.y0 + Math.sin(lantern.t * 1.6) * 14; if (lantern.t > lantern.life) { lantern.active = false; lantern.next = nextLantern(); } }
   } else if (paused) lantern.next = Math.max(lantern.next, perfNow() + 5e3);
@@ -1217,6 +1251,7 @@ function render(dt, t) {
   if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.save(); ctx.beginPath(); ctx.rect(area.x, area.y, area.w, area.h); ctx.clip();
+  drawSky();
   updateCustomers(dt);
   const lot = lotShown() ? nextLot() : -1; lotPlate = null;
   // back row then front row; each stall with its customers
@@ -1260,7 +1295,9 @@ function render(dt, t) {
   floats = floats.filter(f => f.a > 0);
   if (TRAILER) drawTrailerHud();
   ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.font = '700 14px system-ui, sans-serif'; ctx.textAlign = 'right';
-  ctx.fillText('DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
+  const ck = extrasOn() && !TRAILER ? (lastTrain() ? 'LAST TRAIN  ' : '') + '\u263E ' + clockStr() + '  \u00b7  ' : '';
+  if (lastTrain() && ck) ctx.fillStyle = '#ff6fb0';
+  ctx.fillText(ck + 'DISTRICT ' + S.district + (S.fame ? '  ·  FAME ' + S.fame : ''), area.x + area.w - 10, signY());
   ctx.restore();
 }
 const signY = () => (UI.portrait && !TRAILER ? area.y + 66 : area.y + area.h - 8); // portrait: the goal card covers the bottom
