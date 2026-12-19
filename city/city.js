@@ -196,7 +196,7 @@ const canMove = () => totalPop() >= 450;
 function moveDistrict() {
   if (!canMove()) return;
   const got = lanternsFor(); M.lanterns += got; M.district++; best('pop', totalPop());
-  S = fresh(); S.money += 600 * perk('inv'); saveMeta(); save(); solve(); cam.set = false; layout(); walkers = []; hud(true);
+  S = fresh(); undoQ = null; S.money += 600 * perk('inv'); saveMeta(); save(); solve(); cam.set = false; layout(); walkers = []; hud(true);
   tip('Welcome to ' + districtName() + ', a district with ' + TER_KIND[(M.district - 1) % 4] + '! You brought ' + got + ' Legend Lanterns: spend them in the Notebook on perks that last forever.', 10);
   checkNotes();
 }
@@ -327,7 +327,7 @@ function solve() {
   // noise and trouble spread from buildings; people weigh them against a pleasant street and a view
   noiseF = new Float32Array(N * N); crimeF = new Float32Array(N * N);
   const spread = (F, o, d) => { if (!d) return; const [r, v] = d; for (let y = Math.max(0, o.y - r); y <= Math.min(N - 1, o.y + r); y++) for (let x = Math.max(0, o.x - r); x <= Math.min(N - 1, o.x + r); x++) if (x !== o.x || y !== o.y) F[y * N + x] += v; };
-  for (const o of tiles) { const t = o.c.t; if (!t) continue; if (!LOUD_WHEN_LIT.includes(t) || info[o.i].power) spread(noiseF, o, NOISE[t]); spread(crimeF, o, CRIME[t]); }
+  for (const o of tiles) { const t = o.c.t; if (!t) continue; if (!LOUD_WHEN_LIT.includes(t) || info[o.i].power) spread(noiseF, o, NOISE[t]); if ((t !== 'koban' || info[o.i].road) && (t !== 'konbini' || info[o.i].power)) spread(crimeF, o, CRIME[t]); }
   for (const h of houses) {
     const f = info[h.i];
     f.noise = noiseF[h.i]; f.crime = Math.max(0, crimeF[h.i]);
@@ -550,7 +550,7 @@ function place(x, y, drag) {
     if (!c.t) return;
     if (c.t === 'find') { if (!drag) tip('Landmarks found in the fog stay where they are.'); return; }
     const back = Math.floor(costOf(c.t) / COST_GROW / 2); rec(y * N + x, back); S.money += back; Object.assign(c, { t: null, pop: 0, lv: 1 });
-    for (const k of ['dish', 'word', 'rushN', 'famous']) delete c[k];
+    for (const k of ['dish', 'word', 'rushN', 'famous', 'joy', 'sad']) delete c[k];
     sfx('remove'); save(); solve(); return;
   }
   if (!isOpen(x, y)) { if (!drag) tip('This land is not open yet. Goals open more land around the district.'); return; }
@@ -558,7 +558,7 @@ function place(x, y, drag) {
   if (terAt(x, y) === 3) { if (!drag) tip('That is the sea. Nothing can be built on it.'); return; }
   if (terAt(x, y) === 1 && tool !== 'road') { if (!drag) tip('That is water. Only a road can cross it, as a bridge.'); return; }
   if (tool === 'station' && S.grid.some(o => o.t === 'station')) { tip('One station per district.'); return; }
-  if (tool === 'yagura') { if (S.yagura < 1) { tip('Win a festival to get a Festival Yagura.'); return; } rec(y * N + x, 0); S.yagura--; Object.assign(c, { t: 'yagura', pop: 0, lv: 1 }); sfx('build'); solve(); explain(x, y); if (S.yagura < 1) tool = 'look'; save(); hud(); return; }
+  if (tool === 'yagura') { if (S.yagura < 1) { tip('Win a festival to get a Festival Yagura.'); return; } rec(y * N + x, 0); if (undoQ) undoQ.yag++; S.yagura--; Object.assign(c, { t: 'yagura', pop: 0, lv: 1 }); sfx('build'); solve(); explain(x, y); if (S.yagura < 1) tool = 'look'; save(); hud(); return; }
   const cost = costAt(tool, x, y); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
   rec(y * N + x, -cost); S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 }); if (!cnt('built_' + tool)) bump('built_' + tool);
   if (tool === 'road' && wet(x, y)) { bump('bridges'); if (!S.tips.bridge) { S.tips.bridge = 1; tip('A bridge! Roads can cross water (5x the price).', 6); } }
@@ -575,7 +575,7 @@ function place(x, y, drag) {
 let undoQ = null, undoNew = false;
 const undoStart = () => { undoNew = true; };
 function rec(i, money) {
-  if (undoNew) { undoQ = { cells: new Map(), money: 0, yag: S.yagura, t: 20 }; undoNew = false; }
+  if (undoNew) { undoQ = { cells: new Map(), money: 0, yag: 0, t: 20 }; undoNew = false; }
   if (!undoQ) return;
   if (!undoQ.cells.has(i)) undoQ.cells.set(i, JSON.stringify(S.grid[i]));
   undoQ.money += money; undoQ.t = 20;
@@ -584,7 +584,7 @@ function undo() {
   if (!undoQ || undoQ.t <= 0) return;
   if (S.money < undoQ.money) { tip('Not enough money to undo that removal.'); return; }
   for (const [i, c] of undoQ.cells) S.grid[i] = JSON.parse(c);
-  S.money -= undoQ.money; S.yagura = undoQ.yag; undoQ = null;
+  S.money -= undoQ.money; S.yagura += undoQ.yag; undoQ = null;
   sfx('remove'); solve(); save(); hud(); tip('Undone.', 2);
 }
 function explain(x, y) {
@@ -1452,24 +1452,25 @@ function paintLine(a, b) { // fill every square between two drag points, so fast
   for (let k = 1; k <= n; k++) place(Math.round(a.x + (b.x - a.x) * k / n), Math.round(a.y + (b.y - a.y) * k / n), true);
 }
 function tapAt(p, e) {
+  if (photo) return;
   const c = at(p.x, p.y);
   if (S.ev && S.ev.k === 'blackout' && p.x === S.ev.x && p.y === S.ev.y) { fixBlackout(); return; } // events answer to any tool
   if (c.t === 'yatai' && tool !== 'bull') { openRush(p.x, p.y); return; } // alleys open their rush from any tool
   const w = S.wishes.find(w => w.x === p.x && w.y === p.y); if (w && tool !== 'bull') { tip('Wish: "' + wishText(w) + '" Grant it for a thank-you and 25% more rent.', 7); return; }
   // on touch there is no hover: the first tap previews the reach, the second builds
-  if (e.pointerType === 'touch' && REACH[tool] && !c.t && !(pending && pending.x === p.x && pending.y === p.y)) { pending = p; hover = p; tip('Tap again to build ' + B[tool].name + ' here (' + yen(costAt(tool, p.x, p.y)) + ').', 4); return; }
+  if (e.pointerType === 'touch' && REACH[tool] && !c.t && !wet(p.x, p.y) && !(pending && pending.x === p.x && pending.y === p.y)) { pending = p; hover = p; tip('Tap again to build ' + B[tool].name + ' here (' + yen(costAt(tool, p.x, p.y)) + ').', 4); return; }
   pending = null; undoStart(); place(p.x, p.y);
 }
 let fixAt = null; // where the FIX badge was drawn, so tapping the badge works even when a stall stands in front of the plant
 function vipAt(px, py) { const v = walkers.find(w => w.vip); if (!v || !v.sx) return false; return Math.hypot(px - v.sx, py - (v.sy - th * 0.6)) < Math.max(22, tw * 0.4); }
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e));
-  if (pts.size === 1 && S.ev && S.ev.k === 'vip') { const [vx, vy] = local(e); if (vipAt(vx, vy)) { catchVip(); hud(); return; } }
-  if (pts.size === 1 && S.ev && S.ev.k === 'blackout' && fixAt) { const [vx, vy] = local(e); if (Math.abs(vx - fixAt[0]) < 50 && Math.abs(vy - fixAt[1]) < 16) { fixBlackout(); fixAt = null; hud(); return; } }
+  if (pts.size === 1 && !photo && S.ev && S.ev.k === 'vip') { const [vx, vy] = local(e); if (vipAt(vx, vy)) { catchVip(); hud(); return; } }
+  if (pts.size === 1 && !photo && S.ev && S.ev.k === 'blackout' && fixAt) { const [vx, vy] = local(e); if (Math.abs(vx - fixAt[0]) < 50 && Math.abs(vy - fixAt[1]) < 16) { fixBlackout(); fixAt = null; hud(); return; } }
   if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); painting = false; down = null; return; }
   const [px, py] = local(e), p0 = pick(px, py), p = tool === 'road' || tool === 'bull' ? p0 : pickTap(px, py, p0); hover = p; panned = false;
   down = { x: px, y: py, cx: cam.x, cy: cam.y, p };
-  painting = !!p && (tool === 'road' || tool === 'bull') && !(at(p.x, p.y).t === 'yatai' && tool === 'road');
+  painting = !photo && !!p && (tool === 'road' || tool === 'bull') && !(at(p.x, p.y).t === 'yatai' && tool === 'road');
   if (painting) { lastPaint = p; undoStart(); place(p.x, p.y); hud(); }
 });
 cv.addEventListener('pointermove', e => {
