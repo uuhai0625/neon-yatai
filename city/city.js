@@ -57,7 +57,17 @@ const cam = { z: 1, x: 0, y: 0 };
 // ---------- Art ----------
 const IMG = {};
 for (const d of DISHES) { IMG['stall_' + d] = new Image(); IMG['stall_' + d].src = 'assets/stall_' + d + '.webp'; IMG['icon_' + d] = new Image(); IMG['icon_' + d].src = 'assets/icon_' + d + '.webp'; }
-for (const k of ['cust_a', 'cust_b']) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.webp'; }
+const WALKERS = ['cust_a', 'cust_b', 'w_salaryman', 'w_courier', 'w_musician'];
+for (const k of WALKERS) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.webp'; }
+// painted buildings (Midjourney, cut out): three variants per kind so a street doesn't look copy-pasted
+const ART = { walkup: ['a', 'b', 'c'], machiya: ['a', 'b', 'c'], neon: ['a', 'b', 'c'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'] };
+for (const k in ART) for (const v of ART[k]) { const n = 'b_' + k + '_' + v; IMG[n] = new Image(); IMG[n].src = 'assets/' + n + '.webp'; }
+function artFor(kind, sd) { const vs = ART[kind]; if (!vs || !vs.length) return null; const im = IMG['b_' + kind + '_' + vs[sd % vs.length]]; return ok(im) ? im : null; }
+function drawArt(im, x, y, wMul, sd, dim) { // bottom-centre of the picture sits on the front corner of the square
+  const w = tw * wMul, h = w * im.naturalHeight / im.naturalWidth * (0.93 + (sd % 5) * 0.035), cx = sx(x, y), by = sy(x, y) + th * 0.98;
+  ctx.save(); if (dim) ctx.globalAlpha = 0.72; ctx.translate(cx, by); if (sd % 2) ctx.scale(-1, 1); ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
+  return { top: by - h, cx, by, w, h };
+}
 const ok = im => im && im.complete && im.naturalWidth > 0;
 
 // ---------- State ----------
@@ -519,6 +529,14 @@ function drawTile(x, y, t) {
   if (c.t === 'house') {
     const lv = c.lv, cap = capOf({ i }, Math.min(lv, f.allow || 1)) || 8, full = c.pop / cap;
     const wood = lv === 1 && (f.beauty || 0) >= 2;
+    const art = artFor(lv === 3 ? 'tower' : lv === 2 ? 'neon' : wood ? 'machiya' : 'walkup', sd);
+    if (art) {
+      if (lv >= 2 && full > 0.9) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, lv === 3 ? 'rgba(47,243,255,0.25)' : 'rgba(255,63,164,0.25)');
+      const a = drawArt(art, x, y, lv === 3 ? 0.84 : lv === 2 ? 0.82 : 0.9, sd, full < 0.15);
+      const miss = !f.road ? 'ROAD' : !f.power && !f.food ? 'POWER + FOOD' : !f.power ? 'POWER' : !f.food ? 'FOOD' : '';
+      if (miss) warn(a.cx, a.top + 4, miss, x, y);
+      return;
+    }
     const hgt = th * [0, 1.3, 2.6, 4.4][lv] * (0.85 + (sd % 5) * 0.07);
     const pal = wood ? ['#6a4a34', '#4a3222', '#36241a'] : [null, ['#3a2d5e', '#241a40', '#1a1230'], ['#45285e', '#2c1842', '#1f1030'], ['#24334f', '#16203a', '#0f182c']][lv];
     const b = box(x, y, hgt, lv === 3 ? 0.14 : 0.18, pal[0], pal[1], pal[2], lv >= 2 && full > 0.9 ? (lv === 3 ? 'rgba(47,243,255,0.8)' : 'rgba(255,63,164,0.8)') : null);
@@ -559,6 +577,16 @@ function drawTile(x, y, t) {
     for (let q = 0; q < 3; q++) { const u = (t * 0.25 + q / 3 + sd / 97) % 1; ctx.fillStyle = 'rgba(255,190,220,' + (1 - u) + ')'; ctx.fillRect(cx + Math.sin(u * 6 + q) * tw * 0.3, cy - th * 1.1 + u * th * 1.2, 2, 2); }
     return;
   }
+  const SP = { shrine: [0.95, 'rgba(255,90,90,0.22)'], sento: [0.95, 'rgba(120,200,255,0.22)'], arcade: [0.92, 'rgba(190,120,255,0.3)'], office: [0.86, 'rgba(47,243,255,0.22)'], station: [1.15, 'rgba(255,211,90,0.25)'] }[c.t];
+  const spArt = SP && artFor(c.t, 0);
+  if (spArt) {
+    const needPow = c.t === 'arcade' || c.t === 'office', dark = needPow && !f.power;
+    if (!dark) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, c.t === 'station' && lastTrain() ? 'rgba(255,63,164,0.35)' : SP[1]);
+    if (c.t === 'sento') for (let q = 0; q < 3; q++) { const u = (t * 0.3 + q / 3) % 1; ctx.fillStyle = 'rgba(220,230,255,' + (0.3 * (1 - u)) + ')'; ctx.beginPath(); ctx.arc(sx(x, y) + tw * 0.12 + u * tw * 0.2, sy(x, y) - th * 1.6 - u * th * 1.2, 3 + u * tw * 0.12, 0, 7); ctx.fill(); }
+    const a = drawArt(spArt, x, y, SP[0], 0, dark);
+    if (!f.road) warn(a.cx, a.top + 4, 'ROAD', x, y); else if (dark) warn(a.cx, a.top + 4, 'POWER', x, y);
+    return;
+  }
   if (c.t === 'shrine') {
     diamond(x, y); ctx.fillStyle = '#2a2632'; ctx.fill();
     const b = box(x, y, th * 0.6, 0.38, '#4a3030', '#3a2020', '#2a1616', null);
@@ -597,6 +625,12 @@ function drawTile(x, y, t) {
     return;
   }
   if (c.t === 'power') {
+    const art = artFor('power', sd);
+    if (art) {
+      lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.6, 'rgba(47,243,255,' + (0.12 + 0.08 * Math.sin(t * 4 + x)) + ')');
+      drawArt(art, x, y, 0.92, sd, false);
+      return;
+    }
     const b = box(x, y, th * 0.6, 0.12, '#1f5f7a', '#133e52', '#0d2c3c', '#2ff3ff');
     const p = 0.5 + 0.5 * Math.sin(t * 4 + x), cx = b.T[0], cy = b.T[1] + th * 0.35, ch = th * 1.3;
     ctx.fillStyle = '#0f3446'; ctx.fillRect(cx - tw * 0.08, cy - ch, tw * 0.16, ch);
@@ -741,7 +775,7 @@ function stepWalkers(dt) {
   walkers = walkers.filter(w => { const c = at(Math.round(w.tx), Math.round(w.ty)); return c && c.t === 'road'; });
   while (walkers.length < want && roads.length) {
     const r = roads[Math.floor(Math.random() * roads.length)];
-    walkers.push({ x: r.x, y: r.y, tx: r.x, ty: r.y, spr: Math.random() < 0.5 ? 'cust_a' : 'cust_b', sp: 0.7 + Math.random() * 0.6, o: Math.random() });
+    walkers.push({ x: r.x, y: r.y, tx: r.x, ty: r.y, spr: WALKERS[Math.floor(Math.random() * WALKERS.length)], sp: 0.7 + Math.random() * 0.6, o: Math.random() });
   }
   if (walkers.length > want + 4) walkers.length = want;
   for (const w of walkers) {
@@ -754,7 +788,7 @@ function stepWalkers(dt) {
 }
 function drawWalker(w) {
   const im = IMG[w.spr]; if (!ok(im)) return;
-  const cx = sx(w.x, w.y) + (w.o - 0.5) * tw * 0.3, cy = sy(w.x, w.y) + th * 0.55 + (w.o - 0.5) * th * 0.3, h = th * 1.05, wd = h * im.naturalWidth / im.naturalHeight;
+  const cx = sx(w.x, w.y) + (w.o - 0.5) * tw * 0.3, cy = sy(w.x, w.y) + th * 0.55 + (w.o - 0.5) * th * 0.3, h = th * 1.25, wd = h * im.naturalWidth / im.naturalHeight;
   ctx.save(); ctx.globalAlpha = 0.95; ctx.translate(cx, cy); if (w.flip) ctx.scale(-1, 1); ctx.drawImage(im, -wd / 2, -h, wd, h); ctx.restore();
 }
 
