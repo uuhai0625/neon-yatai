@@ -1,7 +1,7 @@
 'use strict';
 // Neon City: build a rainy wa-cyberpunk district for one night at a time.
 // Where you place things decides who can live there; yatai alleys feed people, and each alley has a rush you can serve yourself.
-const N = 10, SAVE_KEY = 'neoncity_proto_v3' + (new URLSearchParams(location.search).get('slot') || '').replace(/\W/g, '').slice(0, 12); // ?slot=x keeps a separate save (for testing)
+const N = 24, SAVE_KEY = 'neoncity_proto_v4' + (new URLSearchParams(location.search).get('slot') || '').replace(/\W/g, '').slice(0, 12); // ?slot=x keeps a separate save (for testing)
 const B = {
   road:    { cost: 10,   name: 'Road' },
   house:   { cost: 100,  name: 'Housing' },
@@ -9,7 +9,21 @@ const B = {
   yatai:   { cost: 250,  name: 'Yatai Alley' },
   neon:    { cost: 700,  name: 'Neon Sign' },
   station: { cost: 2500, name: 'Station' },
+  park:    { cost: 60,   name: 'Sakura Park' },
+  sento:   { cost: 450,  name: 'Sento' },
+  arcade:  { cost: 600,  name: 'Arcade' },
+  shrine:  { cost: 800,  name: 'Shrine' },
+  office:  { cost: 1500, name: 'Office Tower' },
 };
+const REACH_R = { power: 3, yatai: 2, neon: 2, station: 3, park: 1, sento: 2, arcade: 3, shrine: 2, office: 3 };
+const LAND0 = 12; // the open square in the middle; goals open more land around it
+const SKY_STEPS = [ // the skyline changes as the district grows
+  { pop: 60,   k: 'drones', t: 'Delivery drones now fly over your district.' },
+  { pop: 200,  k: 'cars',   t: 'Flying cars found your district. Look at the sky!' },
+  { pop: 400,  k: 'koi',    t: 'A giant hologram koi swims above the rooftops.' },
+  { pop: 700,  k: 'blimp',  t: 'An advertising blimp now circles the district.' },
+];
+const RANKS = [[0, 'Back Alley'], [60, 'Yokocho'], [200, 'Downtown'], [450, 'Neon Ward'], [800, 'Nightless City']];
 const DISHES = ['ramen', 'yakitori', 'oden', 'takoyaki', 'gyoza', 'taiyaki', 'kakigori', 'tea'];
 const DISH_NAME = { ramen: 'Ramen', yakitori: 'Yakitori', oden: 'Oden', takoyaki: 'Takoyaki', gyoza: 'Gyoza', taiyaki: 'Taiyaki', kakigori: 'Kakigori', tea: 'Matcha' };
 const NEON_WORDS = ['食', '酒', '夜', '電', '麺', '湯', '宿', '福'];
@@ -19,18 +33,19 @@ const YATAI_PAY = 0.2, RENT = 0.02, UNIT_UPKEEP = 0.3, NEON_UPKEEP = 0.3; // a p
 const COST_GROW = 1.07; // each extra building of the same kind costs 7% more (roads excepted)
 const NIGHT_SEC = 360, NIGHT_MIN = 660, LT0 = 330, LT1 = 390; // 18:00 -> 05:00 in 6 minutes; last train 23:30-0:30
 const GOALS = [
-  { pop: 20,  r: 200,   t: 'Reach 20 residents' },
-  { rush: 1,  r: 300,   t: 'Tap a yatai alley and serve its rush' },
-  { pop: 40,  r: 400,   t: 'Reach 40 residents', unlock: 'neon' },
-  { lvl: 2,   r: 600,   t: 'Grow a neon block (full housing near a lit sign)' },
-  { pop: 80,  r: 800,   t: 'Reach 80 residents' },
-  { pop: 120, r: 1500,  t: 'Reach 120 residents', unlock: 'station' },
-  { lvl: 3,   r: 2500,  t: 'Raise a tower (neon + station nearby)' },
-  { dawn: 1,  r: 2000,  t: 'Keep the district open until dawn' },
-  { pop: 250, r: 4000,  t: 'Reach 250 residents' },
-  { pop: 400, r: 8000,  t: 'Reach 400 residents' },
-  { pop: 600, r: 15000, t: 'Reach 600 residents' },
-  { pop: 800, r: 30000, t: 'Reach 800 residents' },
+  { pop: 20,   r: 200,   t: 'Reach 20 residents' },
+  { rush: 1,   r: 300,   t: 'Tap a yatai alley and serve its rush' },
+  { pop: 40,   r: 400,   t: 'Reach 40 residents', unlock: 'neon' },
+  { lvl: 2,    r: 600,   t: 'Grow a neon block (full housing near a lit sign)', unlock: 'sento' },
+  { pop: 80,   r: 800,   t: 'Reach 80 residents', unlock: 'arcade', land: 16 },
+  { pop: 120,  r: 1500,  t: 'Reach 120 residents', unlock: 'station' },
+  { lvl: 3,    r: 2500,  t: 'Raise a tower (neon + station nearby)', unlock: 'shrine' },
+  { dawn: 1,   r: 2000,  t: 'Keep the district open until dawn' },
+  { pop: 250,  r: 4000,  t: 'Reach 250 residents', unlock: 'office', land: 20 },
+  { pop: 400,  r: 8000,  t: 'Reach 400 residents', land: 24 },
+  { pop: 600,  r: 15000, t: 'Reach 600 residents' },
+  { pop: 900,  r: 30000, t: 'Reach 900 residents' },
+  { pop: 1300, r: 50000, t: 'Reach 1,300 residents' },
 ];
 const goalReward = g => Math.max(g.r, Math.round(Math.max(0, rate) * 45)); // rewards keep up with a growing city
 const $ = id => document.getElementById(id);
@@ -47,12 +62,12 @@ const ok = im => im && im.complete && im.naturalWidth > 0;
 
 // ---------- State ----------
 function fresh() {
-  const s = { money: 500, goal: 0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0, lv: 1 })), tips: {}, unlocked: { look: 1, road: 1, house: 1, power: 1, yatai: 1 },
+  const s = { money: 500, goal: 0, land: LAND0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0, lv: 1 })), tips: {}, unlocked: { look: 1, road: 1, house: 1, power: 1, yatai: 1, park: 1 },
     nt: { m: 0, n: 0, e: 0, rush: 0 }, rushes: 0, best: 0 };
   // a first street is already open, so the district is alive within seconds
-  const put = (t, x, y, extra) => Object.assign(s.grid[y * N + x], { t }, extra || {});
-  for (let x = 1; x <= 7; x++) put('road', x, 5);
-  put('yatai', 3, 4, { dish: 'ramen' }); put('house', 2, 4, { pop: 4 }); put('house', 4, 4, { pop: 4 }); put('power', 3, 6);
+  const o = (N - LAND0) / 2, put = (t, x, y, extra) => Object.assign(s.grid[(y + o) * N + x + o], { t }, extra || {});
+  for (let x = 1; x <= 9; x++) put('road', x, 6);
+  put('yatai', 4, 5, { dish: 'ramen' }); put('house', 3, 5, { pop: 4 }); put('house', 5, 5, { pop: 4 }); put('power', 4, 7); put('park', 6, 5);
   return s;
 }
 function load() {
@@ -64,7 +79,8 @@ function load() {
     s.unlocked = Object.assign(fresh().unlocked, d.unlocked || {});
     s.tips = d.tips && typeof d.tips === 'object' ? d.tips : {};
     s.grid = d.grid.map(c => { const o = Object.assign({ t: null, pop: 0, lv: 1 }, c || {}); if (!B[o.t]) o.t = null; o.pop = Number.isFinite(o.pop) ? o.pop : 0; o.lv = [1, 2, 3].includes(o.lv) ? o.lv : 1; return o; });
-    for (const k of ['money', 'goal', 'rushes', 'best']) if (!Number.isFinite(s[k])) s[k] = f[k];
+    for (const k of ['money', 'goal', 'rushes', 'best', 'land']) if (!Number.isFinite(s[k])) s[k] = f[k];
+    s.land = Math.max(LAND0, Math.min(N, s.land));
     for (const k of ['m', 'n', 'e', 'rush']) if (!Number.isFinite(s.nt[k])) s.nt[k] = 0;
     return s;
   } catch (e) { return null; }
@@ -73,6 +89,7 @@ let S = load() || fresh();
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} };
 const count = t => S.grid.reduce((n, c) => n + (c.t === t ? 1 : 0), 0);
 const costOf = t => t === 'road' ? B.road.cost : Math.round(B[t].cost * Math.pow(COST_GROW, count(t)));
+const isOpen = (x, y) => { const o = (N - S.land) / 2; return x >= o && y >= o && x < o + S.land && y < o + S.land; };
 const at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? null : S.grid[y * N + x]);
 const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // square reach, easy to read on a grid
 const yen = v => '¥' + (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e4 ? (v / 1e3).toFixed(1) + 'K' : v < 10 && v % 1 ? v.toFixed(1) : Math.floor(v).toLocaleString('en-US'));
@@ -82,27 +99,34 @@ const clockStr = () => { const t = 18 * 60 + Math.floor(S.nt.m); return String(M
 // ---------- Simulation ----------
 let info = [], rate = 0, tiles = [];
 function roadNext(x, y) { return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const c = at(x + dx, y + dy); return c && c.t === 'road'; }); }
+let cov = {};
 function solve() {
   tiles = S.grid.map((c, i) => ({ c, x: i % N, y: Math.floor(i / N), i }));
-  info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false, hype: false, station: false, allow: 1, alley: null, grow: false }));
-  const plants = tiles.filter(o => o.c.t === 'power').map(o => ({ ...o, left: POWER_CAP }));
+  info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false, hype: false, station: false, allow: 1, alley: null, grow: false, beauty: 0, capMul: 1, busy: 0 }));
+  const of = t => tiles.filter(o => o.c.t === t);
+  const plants = of('power').map(o => ({ ...o, left: POWER_CAP }));
   const nearPlant = o => plants.filter(p => dist(p, o) <= POWER_R).sort((a, b) => dist(a, o) - dist(b, o));
   const usePower = (o, units) => { const p = nearPlant(o).find(p => p.left >= units); if (p) { p.left -= units; return true; } return false; };
   // signs light up first: an unlit sign brings nobody
-  const signs = tiles.filter(o => o.c.t === 'neon');
+  const signs = of('neon');
   for (const s of signs) info[s.i].power = usePower(s, 1);
   const station = tiles.find(o => o.c.t === 'station' && info[o.i].road);
-  const houses = tiles.filter(o => o.c.t === 'house');
+  const houses = of('house'), parks = of('park'), shrines = of('shrine'), sentos = of('sento').filter(o => info[o.i].road);
   for (const h of houses) {
     const f = info[h.i];
     f.hype = signs.some(s => info[s.i].power && dist(s, h) <= HYPE_R);
     f.station = !!station && dist(station, h) <= STATION_R;
     f.allow = f.hype ? (f.station ? 3 : 2) : 1;
+    // parks and shrines make a street pleasant: higher rent, and walk-ups turn into wooden machiya
+    f.beauty = Math.min(4, parks.filter(p => dist(p, h) <= 1).length + 2 * shrines.filter(p => dist(p, h) <= 2).length);
+    f.capMul = sentos.some(p => dist(p, h) <= 2) ? 1.25 : 1; // a public bath nearby lets more people share a home
   }
   // homes closest to a plant are served first, so it is easy to see who loses power
   const pd = h => { const p = nearPlant(h)[0]; return p ? dist(p, h) : 99; };
   for (const h of houses.slice().sort((a, b) => pd(a) - pd(b) || a.i - b.i)) info[h.i].power = usePower(h, Math.min(h.c.lv, info[h.i].allow));
-  const alleys = tiles.filter(o => o.c.t === 'yatai' && info[o.i].road).map(o => ({ ...o, left: FOOD_CAP, served: 0 }));
+  const biz = tiles.filter(o => (o.c.t === 'arcade' || o.c.t === 'office'));
+  for (const b of biz) info[b.i].power = info[b.i].road && usePower(b, b.c.t === 'arcade' ? 2 : 3);
+  const alleys = of('yatai').filter(o => info[o.i].road).map(o => ({ ...o, left: FOOD_CAP, served: 0 }));
   for (const h of houses) {
     const need = Math.max(1, h.c.pop);
     const a = alleys.filter(a => a.left >= need && dist(a, h) <= FOOD_R).sort((p, q) => dist(p, h) - dist(q, h))[0];
@@ -111,42 +135,57 @@ function solve() {
   // a home only grows a floor if its plant and alley have room for the extra people
   for (const h of houses) {
     const f = info[h.i]; if (!f.power || !f.food || h.c.lv >= f.allow) continue;
-    f.grow = nearPlant(h).some(p => p.left >= 1) && f.alley.left >= CAPS[h.c.lv + 1] - CAPS[h.c.lv];
+    f.grow = nearPlant(h).some(p => p.left >= 1) && f.alley.left >= capOf(h, h.c.lv + 1) - capOf(h, h.c.lv);
   }
-  const lt = lastTrain();
+  const lt = lastTrain(), arcades = biz.filter(b => b.c.t === 'arcade' && info[b.i].power);
   let inc = 0;
   for (const a of alleys) {
     const f = info[a.i];
     // hashigo: different dishes within 2 squares share customers who hop between them; the same dish splits them
     let mix = 1; f.pals = []; f.rivals = [];
     for (const o of alleys) if (o !== a && dist(o, a) <= FOOD_R) { if (o.c.dish === a.c.dish) { mix *= 0.75; f.rivals.push(o.c.dish); } else { mix *= 1.15; f.pals.push(o.c.dish); } }
-    f.mix = Math.max(0.5, Math.min(1.6, mix));
+    f.arcade = arcades.some(b => dist(b, a) <= 2); if (f.arcade) mix *= 1.2; // gamers get hungry
+    f.mix = Math.max(0.5, Math.min(1.8, mix));
     f.served = a.served; f.left = a.left;
     f.train = lt && !!station && dist(station, a) <= STATION_R;
     f.boost = (a.c.famous === S.nt.n + 1 ? 2 : 1) * (f.train ? 3 : 1) * f.mix;
     inc += a.served * YATAI_PAY * f.boost;
   }
+  // arcades and offices earn from the people living around them
+  for (const b of biz) {
+    const f = info[b.i]; if (!f.power) { f.earn = 0; continue; }
+    const res = houses.reduce((s, h) => s + (dist(h, b) <= 3 ? h.c.pop : 0), 0);
+    f.res = res; f.earn = b.c.t === 'arcade' ? 0.06 * Math.min(res, 150) : 0.1 * Math.min(res, 250); inc += f.earn;
+  }
+  for (const o of tiles) if (o.c.t === 'road') { let p = 0; for (const h of houses) if (dist(h, o) <= 1) p += h.c.pop; info[o.i].busy = p; }
   const units = plants.reduce((s, p) => s + POWER_CAP - p.left, 0);
-  rate = inc + houses.reduce((s, h) => s + h.c.pop * RENT, 0) - units * UNIT_UPKEEP - signs.length * NEON_UPKEEP;
+  rate = inc + houses.reduce((s, h) => s + h.c.pop * RENT * (1 + 0.25 * info[h.i].beauty), 0) - units * UNIT_UPKEEP - signs.length * NEON_UPKEEP;
   for (const p of plants) info[p.i].left = p.left;
+  // reach maps for drawing
+  cov = {};
+  for (const t in REACH_R) {
+    const m = cov[t] = new Uint8Array(N * N), r = REACH_R[t];
+    for (const o of tiles) if (o.c.t === t) for (let y = Math.max(0, o.y - r); y <= Math.min(N - 1, o.y + r); y++) for (let x = Math.max(0, o.x - r); x <= Math.min(N - 1, o.x + r); x++) m[y * N + x] = 1;
+  }
   return houses;
 }
+const capOf = (h, lv) => Math.round(CAPS[lv] * ((info[h.i] && info[h.i].capMul) || 1));
 function houseTarget(h) {
   const f = info[h.i]; if (!f || !f.road) return 0;
-  if (f.power && f.food) return CAPS[Math.min(h.c.lv, f.allow)];
+  if (f.power && f.food) return capOf(h, Math.min(h.c.lv, f.allow));
   return f.power || f.food ? 3 : 0;
 }
-let lvlFlash = [], brokeT = 0;
+let lvlFlash = [], brokeT = 0, landFlash = 0;
 function tick(dt) {
   const houses = solve();
   for (const h of houses) {
     const f = info[h.i];
     if (h.c.lv > f.allow) h.c.lv = f.allow;
     // a home that lost power or food shrinks back a floor once its people have left
-    if (h.c.lv > 1 && (!f.power || !f.food) && h.c.pop <= CAPS[h.c.lv - 1]) h.c.lv--;
+    if (h.c.lv > 1 && (!f.power || !f.food) && h.c.pop <= capOf(h, h.c.lv - 1)) h.c.lv--;
     const tgt = houseTarget(h);
     h.c.pop = h.c.pop < tgt ? Math.min(tgt, h.c.pop + dt * (1 + tgt * 0.08)) : Math.max(tgt, h.c.pop - dt * 0.8);
-    if (f.grow && h.c.pop >= CAPS[h.c.lv] - 0.01) { // full and allowed: grows a floor
+    if (f.grow && h.c.pop >= capOf(h, h.c.lv) - 0.01) { // full and allowed: grows a floor
       h.c.lv++; lvlFlash.push({ x: h.x, y: h.y, t: 0 }); sfx('grow');
       tip(h.c.lv === 2 ? 'A neon block went up! The sign made the street popular.' : 'A tower! The station brings people from all over the city.');
     }
@@ -159,6 +198,9 @@ function tick(dt) {
   const was = S.nt.m; S.nt.m += dt * NIGHT_MIN / NIGHT_SEC;
   if (was < LT0 && S.nt.m >= LT0) { sfx('train'); tip(S.grid.some(c => c.t === 'station') ? 'Last train! Alleys near the station earn x3 until 0:30.' : 'Last train hour. A station would send this crowd to your alleys.'); }
   if (S.nt.m >= NIGHT_MIN) dawn();
+  const pop = totalPop();
+  for (const st of SKY_STEPS) if (pop >= st.pop && !S.tips['sky_' + st.k]) { S.tips['sky_' + st.k] = 1; tip(st.t, 6); sfx('grow'); }
+  const rk = rankOf(pop); if (S.tips.rank !== rk) { if (S.tips.rank) { tip('Your district is now a ' + rk + '!', 6); sfx('goal'); } S.tips.rank = rk; }
   checkGoal();
 }
 function dawn() {
@@ -167,6 +209,7 @@ function dawn() {
   tip('Dawn! Night ' + n.n + ' made ' + yen(n.e) + '. Dawn bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%, more with every rush you serve)', 6);
   n.m = 0; n.e = 0; n.rush = 0; save();
 }
+const rankOf = p => RANKS.filter(r => p >= r[0]).pop()[1];
 const totalPop = () => S.grid.reduce((s, c) => s + (c.t === 'house' ? Math.floor(c.pop) : 0), 0);
 const maxLv = () => S.grid.reduce((m, c) => (c.t === 'house' ? Math.max(m, c.lv) : m), 0);
 function goalProg(g) {
@@ -183,6 +226,7 @@ function checkGoal() {
   S.money += r; S.goal++; sfx('goal');
   let msg = 'Goal done! +' + yen(r);
   if (g.unlock) { S.unlocked[g.unlock] = 1; msg += ' · New: ' + B[g.unlock].name + '!'; newBtn = g.unlock; }
+  if (g.land) { S.land = g.land; msg += ' · New land opened!'; landFlash = 1.5; layout(); }
   tip(msg); save(); hud(true);
 }
 
@@ -196,6 +240,7 @@ function place(x, y, drag) {
     for (const k of ['dish', 'word', 'rushN', 'famous']) delete c[k];
     sfx('remove'); save(); solve(); return;
   }
+  if (!isOpen(x, y)) { if (!drag) tip('This land is not open yet. Goals open more land around the district.'); return; }
   if (c.t) { if (!drag && c.t !== tool) tip('Something is already here. Use Remove first.'); return; }
   if (tool === 'station' && S.grid.some(o => o.t === 'station')) { tip('One station per district.'); return; }
   const cost = costOf(tool); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
@@ -220,17 +265,29 @@ function explain(x, y) {
   else if (c.t === 'station' && !f.road) tip('The station needs a road next to it.');
   else if (c.t === 'station') tip('Station open. Neon blocks within 3 squares can become towers, and the last train fills nearby alleys.');
   else if (c.t === 'house') tip('Power, food and a road: people are moving in!');
+  else if (c.t === 'park') tip('Sakura park: homes next to it are nicer (rent +25%). Two parks or a shrine turn walk-ups into wooden machiya.');
+  else if (c.t === 'shrine') tip('Shrine: homes within 2 squares count as very pleasant (rent +50%, machiya style).');
+  else if (c.t === 'sento' && !f.road) tip('The sento needs a road next to it.');
+  else if (c.t === 'sento') tip('Sento open: homes within 2 squares fit 25% more people.');
+  else if ((c.t === 'arcade' || c.t === 'office') && !f.road) tip('It needs a road next to it.');
+  else if (c.t === 'arcade' && !f.power) tip('The arcade is dark: it needs 2 units of power within 3 squares.');
+  else if (c.t === 'office' && !f.power) tip('The office is dark: it needs 3 units of power within 3 squares.');
+  else if (c.t === 'arcade') tip('Arcade open: earns from residents within 3 squares, and yatai alleys within 2 get +20%.');
+  else if (c.t === 'office') tip('Office tower open: earns from residents within 3 squares (up to 250).');
 }
 function describe(x, y) {
   const i = y * N + x, f = info[i], c = at(x, y);
   if (c.t === 'house') {
     const miss = [!f.road && 'a road', !f.power && 'power', !f.food && 'food'].filter(Boolean);
     const next = f.allow > c.lv ? (f.grow ? ' Growing a floor when full.' : ' Could grow, but its power plant or alley is full.') : c.lv === 1 ? ' A lit neon sign within 2 would let it grow.' : c.lv === 2 ? ' A station within 3 would make it a tower.' : '';
-    tip(['Walk-up', 'Neon block', 'Tower'][c.lv - 1] + ': ' + Math.floor(c.pop) + ' / ' + CAPS[Math.min(c.lv, f.allow)] + ' residents.' + (miss.length ? ' Missing ' + miss.join(' and ') + '.' : next), 7);
+    const extra = (f.beauty ? ' Pleasant street: rent +' + f.beauty * 25 + '%.' : '') + (f.capMul > 1 ? ' Sento nearby: +25% room.' : '');
+    tip([f.beauty >= 2 ? 'Machiya' : 'Walk-up', 'Neon block', 'Tower'][c.lv - 1] + ': ' + Math.floor(c.pop) + ' / ' + capOf({ i }, Math.min(c.lv, f.allow)) + ' residents.' + (miss.length ? ' Missing ' + miss.join(' and ') + '.' : next) + extra, 7);
   } else if (c.t === 'power') tip('Power plant: ' + (f.left != null ? f.left : POWER_CAP) + ' of ' + POWER_CAP + ' units free. Walk-ups use 1, neon blocks 2, towers 3. Each unit in use costs ¥' + UNIT_UPKEEP + '/sec.', 7);
   else if (c.t === 'neon') tip(f.power ? 'The ' + c.word + ' sign is lit.' : 'The sign is dark: no power within 3 squares.', 7);
+  else if ((c.t === 'arcade' || c.t === 'office') && f.power) tip(B[c.t].name + ': ' + Math.floor(f.res || 0) + ' residents within 3 squares, earning ' + yen(f.earn || 0) + ' / sec.', 7);
   else if (c.t === 'yatai' && f.road) {
     const parts = [DISH_NAME[c.dish] + ' alley feeds ' + Math.floor(f.served || 0) + ' / ' + FOOD_CAP];
+    if (f.arcade) parts.push('arcade crowd +20%');
     if (f.pals.length) parts.push('hashigo with ' + f.pals.map(d => DISH_NAME[d]).join(' & '));
     if (f.rivals.length) parts.push('splits customers with another ' + DISH_NAME[c.dish] + ' alley');
     tip(parts.join(' · ') + ' (x' + f.mix.toFixed(2) + ')', 7);
@@ -246,13 +303,15 @@ function resize() {
   layout();
 }
 function layout() {
-  const portrait = W < 600, top = portrait ? 140 : 76, bottom = portrait ? 132 : 96;
-  const base = Math.min((W - 16) / N, ((H - top - bottom) / N) * 2 * 0.82);
-  if (!cam.set) { cam.z = portrait ? 1.7 : 1; cam.set = true; }
+  const portrait = W < 600, toolsH = ($('tools') && $('tools').offsetHeight) || 60;
+  document.documentElement.style.setProperty('--toolsH', toolsH + 'px');
+  const top = portrait ? 140 : 76, bottom = toolsH + 30, L = S.land;
+  const base = Math.min((W - 16) / L, ((H - top - bottom) / L) * 2 * 0.82);
+  if (!cam.set) { cam.z = portrait ? 1.6 : 1.2; cam.set = true; }
   tw = base * cam.z; th = tw / 2;
   const cx = W / 2, cy = top + (H - top - bottom) / 2;
   // keep the board's centre within reach of the screen
-  const lim = N * tw / 2;
+  const lim = L * tw / 2;
   cam.x = Math.max(-lim, Math.min(lim, cam.x)); cam.y = Math.max(-lim / 2, Math.min(lim / 2, cam.y));
   ox = cx + cam.x; oy = cy - N * th / 2 + th * 0.4 + cam.y;
 }
@@ -288,6 +347,38 @@ function skyTint() {
   if (m > 570) return ['120,170,255', '255,150,180', (m - 570) / 90];
   return null;
 }
+// the sky changes as the district grows: drones, flying cars, a hologram koi, a blimp
+const DRONES = Array.from({ length: 9 }, (_, k) => ({ p: k / 9, h: 0.1 + (k * 37 % 30) / 100, s: 0.02 + (k % 4) * 0.008 }));
+const CARS = Array.from({ length: 7 }, (_, k) => ({ p: k / 7, lane: k % 3, s: 0.05 + (k % 3) * 0.02, c: ['#ff3fa4', '#2ff3ff', '#ffd35a'][k % 3] }));
+function drawSky(t) {
+  const pop = totalPop(), top = 70;
+  if (pop >= 60) for (const d of DRONES) {
+    const x = ((d.p + t * d.s) % 1) * (W + 40) - 20, y = top + d.h * H * 0.5 + Math.sin(t * 2 + d.p * 9) * 4;
+    ctx.fillStyle = 'rgba(30,20,50,0.9)'; ctx.fillRect(x - 5, y - 1, 10, 2);
+    ctx.fillStyle = Math.sin(t * 6 + d.p * 20) > 0 ? '#ff4b6e' : '#2ff3ff'; ctx.beginPath(); ctx.arc(x, y + 2, 1.6, 0, 7); ctx.fill();
+  }
+  if (pop >= 200) for (const c of CARS) {
+    const dir = c.lane % 2 ? -1 : 1, u = (c.p + t * c.s) % 1, x = dir > 0 ? u * (W + 80) - 40 : W + 40 - u * (W + 80), y = top + 30 + c.lane * 26;
+    const g = ctx.createLinearGradient(x - dir * 40, y, x, y); g.addColorStop(0, hexA(c.c, 0)); g.addColorStop(1, hexA(c.c, 0.8));
+    ctx.strokeStyle = g; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - dir * 40, y); ctx.lineTo(x, y); ctx.stroke();
+    ctx.fillStyle = '#1b1530'; ctx.beginPath(); ctx.ellipse(x, y, 7, 3, 0, 0, 7); ctx.fill(); ctx.fillStyle = c.c; ctx.fillRect(x + dir * 5 - 1, y - 1, 2, 2);
+  }
+  if (pop >= 400) { // the koi
+    const kx = W * (0.5 + 0.35 * Math.sin(t * 0.13)), ky = top + 60 + 25 * Math.sin(t * 0.31), ang = Math.cos(t * 0.13) > 0 ? 0 : Math.PI, wag = Math.sin(t * 3) * 0.35;
+    ctx.save(); ctx.translate(kx, ky); ctx.rotate(ang); ctx.globalAlpha = 0.55; ctx.shadowColor = '#ff8ad0'; ctx.shadowBlur = 20;
+    ctx.fillStyle = '#ffb3d9'; ctx.beginPath(); ctx.ellipse(0, 0, 46, 15, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ff5a3c'; ctx.beginPath(); ctx.ellipse(10, -3, 14, 7, 0, 0, 7); ctx.fill(); ctx.beginPath(); ctx.ellipse(-14, 3, 10, 5, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#9ff6ff'; ctx.beginPath(); ctx.moveTo(-40, 0); ctx.lineTo(-70, -18 + wag * 20); ctx.lineTo(-62, 0); ctx.lineTo(-70, 18 + wag * 20); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  if (pop >= 700) {
+    const bx = ((t * 0.012) % 1) * (W + 300) - 150, by = top + 140;
+    ctx.fillStyle = '#2a2244'; ctx.beginPath(); ctx.ellipse(bx, by, 70, 20, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(10,5,20,0.9)'; ctx.fillRect(bx - 36, by - 8, 72, 16);
+    ctx.fillStyle = ['#ff3fa4', '#2ff3ff', '#ffd35a'][Math.floor(t / 2) % 3]; ctx.font = '900 12px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(['夜市 NIGHT MARKET', 'ラーメン RAMEN', '不夜城'][Math.floor(t / 2) % 3], bx, by);
+  }
+}
 function draw(t, dt) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#140a2c'); g.addColorStop(1, '#05030b');
@@ -295,28 +386,37 @@ function draw(t, dt) {
   const tint = skyTint();
   if (tint) { const k = ctx.createLinearGradient(0, 0, 0, H * 0.6); k.addColorStop(0, 'rgba(' + tint[0] + ',' + 0.4 * tint[2] + ')'); k.addColorStop(1, 'rgba(' + tint[1] + ',0)'); ctx.fillStyle = k; ctx.fillRect(0, 0, W, H * 0.6); }
   // far skyline grows with the district
-  const grow = Math.min(1, totalPop() / 400), bw = W / SKY.length;
+  const pop = totalPop(), grow = Math.min(1, pop / 600), bw = W / SKY.length;
   SKY.forEach((b, k) => {
-    const h = b.h * (0.7 + grow * 0.8), x = k * bw, y = oy - th * 2 - h * 0.55;
-    ctx.fillStyle = 'rgba(70,35,130,0.4)'; ctx.fillRect(x, y, bw - 4, h);
-    if (grow > 0.1) for (let w = 0; w < 4; w++) { ctx.fillStyle = (w + b.win) % 3 ? 'rgba(255,63,164,0.35)' : 'rgba(47,243,255,0.35)'; if ((w * 7 + k) % 4 < grow * 4) ctx.fillRect(x + 6 + (w % 2) * (bw / 2 - 6), y + 10 + Math.floor(w / 2) * 14, 4, 6); }
+    const h = b.h * (0.7 + grow * 1.1), x = k * bw, y = Math.max(40, oy - th * 2) - h * 0.55 + 60;
+    ctx.fillStyle = 'rgba(70,35,130,0.4)'; ctx.fillRect(x, y, bw - 4, h + 200);
+    if (grow > 0.1) for (let w = 0; w < 6; w++) { ctx.fillStyle = (w + b.win) % 3 ? 'rgba(255,63,164,0.35)' : 'rgba(47,243,255,0.35)'; if ((w * 7 + k) % 6 < grow * 6) ctx.fillRect(x + 6 + (w % 2) * (bw / 2 - 6), y + 10 + Math.floor(w / 2) * 14, 4, 6); }
   });
-  const showReach = tool === 'house' || tool === 'power' || tool === 'yatai' || tool === 'neon' || tool === 'station';
+  drawSky(t);
+  const showReach = !!REACH_R[tool] || tool === 'house';
   const hv = hover && showReach ? hover : null;
-  const R = { power: POWER_R, yatai: FOOD_R, neon: HYPE_R, station: STATION_R }[tool];
-  const near = (type, r, x, y) => tiles.some(o => o.c.t === type && dist(o, { x, y }) <= r);
+  const R = REACH_R[tool];
+  const RC = { power: 'rgba(47,243,255,0.22)', yatai: 'rgba(255,160,60,0.26)', neon: 'rgba(255,63,164,0.24)', station: 'rgba(255,211,90,0.2)', park: 'rgba(255,158,200,0.26)', shrine: 'rgba(255,90,90,0.22)', sento: 'rgba(120,200,255,0.24)', arcade: 'rgba(190,120,255,0.24)', office: 'rgba(120,170,255,0.22)' };
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const i = y * N + x;
+    if (!isOpen(x, y)) { // land not opened yet: dark canal water fading into the night
+      const o = (N - S.land) / 2, d = Math.max(o - x, o - y, x - (o + S.land - 1), y - (o + S.land - 1));
+      if (d > 3) continue;
+      ctx.globalAlpha = 1 - (d - 1) / 3; diamond(x, y); ctx.fillStyle = (x + y) % 2 ? '#0a1124' : '#0b1328'; ctx.fill(); ctx.globalAlpha = 1;
+      if ((x * 7 + y * 3) % 11 === 0) { const cx = sx(x, y), cy = sy(x, y) + th / 2; ctx.strokeStyle = 'rgba(47,243,255,' + (0.06 + 0.05 * Math.sin(t + x)) + ')'; ctx.beginPath(); ctx.moveTo(cx - tw * 0.2, cy); ctx.lineTo(cx + tw * 0.2, cy); ctx.stroke(); }
+      continue;
+    }
     diamond(x, y); ctx.fillStyle = '#120c22'; ctx.fill(); ctx.strokeStyle = 'rgba(140,100,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
-    if (showReach) {
-      if (near('yatai', FOOD_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(255,160,60,0.13)'; ctx.fill(); }
-      if (near('power', POWER_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(47,243,255,0.08)'; ctx.fill(); }
-      if ((tool === 'neon' || tool === 'station') && near('neon', HYPE_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(255,63,164,0.1)'; ctx.fill(); }
+    if (showReach && cov.yatai) {
+      if (cov.yatai[i]) { diamond(x, y); ctx.fillStyle = 'rgba(255,160,60,0.13)'; ctx.fill(); }
+      if (cov.power[i]) { diamond(x, y); ctx.fillStyle = 'rgba(47,243,255,0.08)'; ctx.fill(); }
+      if (R && tool !== 'power' && tool !== 'yatai' && cov[tool][i]) { diamond(x, y); ctx.fillStyle = RC[tool].replace(/[\d.]+\)$/, '0.1)'); ctx.fill(); }
     }
-    if (hv && R && dist(hv, { x, y }) <= R) {
-      diamond(x, y); ctx.fillStyle = { power: 'rgba(47,243,255,0.22)', yatai: 'rgba(255,160,60,0.26)', neon: 'rgba(255,63,164,0.24)', station: 'rgba(255,211,90,0.2)' }[tool]; ctx.fill();
-    }
+    if (hv && R && dist(hv, { x, y }) <= R) { diamond(x, y); ctx.fillStyle = RC[tool]; ctx.fill(); }
   }
-  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
+  if (landFlash > 0) { landFlash -= dt; ctx.fillStyle = 'rgba(255,211,90,' + Math.max(0, landFlash) * 0.15 + ')'; ctx.fillRect(0, 0, W, H); }
+  badgeNear = hover;
+  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' || !isOpen(hover.x, hover.y) ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
   stepWalkers(dt);
   for (let s = 0; s < N * 2 - 1; s++) {
     for (let y = 0; y < N; y++) { const x = s - y; if (x >= 0 && x < N) drawTile(x, y, t); }
@@ -339,11 +439,28 @@ function windows(b, n, lit, cols) {
     ctx.fillRect(wx - tw * 0.04, wy, Math.max(2, tw * 0.08), Math.max(2, b.h * 0.5 / rows));
   }
 }
+const JP = '"Hiragino Sans","Yu Gothic","Meiryo",sans-serif';
+function glowDot(x, y, r, col, blur) { ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = blur || 8; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.shadowBlur = 0; }
+function faceText(b, ch, col, t) { // a glyph on the building's left face
+  ctx.fillStyle = col; ctx.font = '900 ' + Math.max(8, Math.round(tw * 0.16)) + 'px ' + JP; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = col; ctx.shadowBlur = 8; ctx.fillText(ch, (b.L[0] + b.Bm[0]) / 2, (b.L[1] + b.Bm[1]) / 2 + b.h * 0.45); ctx.shadowBlur = 0;
+}
+function roofExtras(b, sd, t) {
+  const cx = b.T[0], cy = b.T[1] + th * 0.25 * (1 - 0.2);
+  const k = sd % 5;
+  if (k === 0) { ctx.fillStyle = '#3c3456'; ctx.fillRect(cx - tw * 0.07, cy - th * 0.45, tw * 0.14, th * 0.4); ctx.fillStyle = '#4c4470'; ctx.beginPath(); ctx.ellipse(cx, cy - th * 0.45, tw * 0.07, th * 0.07, 0, 0, 7); ctx.fill(); } // water tank
+  else if (k === 1) { ctx.fillStyle = '#5a5470'; ctx.fillRect(cx - tw * 0.14, cy - th * 0.18, tw * 0.1, th * 0.14); ctx.fillRect(cx + tw * 0.03, cy - th * 0.1, tw * 0.1, th * 0.14); } // AC units
+  else if (k === 2) { ctx.strokeStyle = '#6a6490'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - th * 0.8); ctx.stroke(); if (Math.sin(t * 3 + sd) > 0) glowDot(cx, cy - th * 0.8, 1.6, '#ff4b6e'); } // antenna
+  else if (k === 3) { ctx.strokeStyle = 'rgba(200,190,230,0.5)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(cx - tw * 0.15, cy - th * 0.25); ctx.lineTo(cx + tw * 0.15, cy - th * 0.12); ctx.stroke(); for (let q = 0; q < 3; q++) { ctx.fillStyle = ['#ff8ad0', '#9ff6ff', '#ffe08a'][q]; ctx.fillRect(cx - tw * 0.1 + q * tw * 0.08, cy - th * 0.23 + q * th * 0.04, tw * 0.04, th * 0.12); } } // laundry
+  else { const col = ['#ff3fa4', '#2ff3ff', '#ffd35a'][sd % 3]; ctx.fillStyle = 'rgba(10,5,20,0.9)'; ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.fillRect(cx - tw * 0.16, cy - th * 0.6, tw * 0.32, th * 0.32); ctx.strokeRect(cx - tw * 0.16, cy - th * 0.6, tw * 0.32, th * 0.32); ctx.fillStyle = col; ctx.font = '900 ' + Math.max(7, Math.round(tw * 0.12)) + 'px ' + JP; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(['酒', '麺', '湯', '夜', '電'][sd % 5], cx, cy - th * 0.44); } // rooftop sign
+}
 function drawTile(x, y, t) {
   const c = at(x, y), i = y * N + x, f = info[i] || {};
   if (!c.t) return;
+  const sd = (x * 73 + y * 151) % 97;
   if (c.t === 'road') {
-    diamond(x, y); ctx.fillStyle = '#28233e'; ctx.fill();
+    const busy = f.busy || 0;
+    diamond(x, y); ctx.fillStyle = busy > 45 ? '#33243f' : '#28233e'; ctx.fill();
     const cx = sx(x, y), cy = sy(x, y) + th / 2;
     ctx.strokeStyle = 'rgba(255,211,90,0.45)'; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2;
     const rx = (at(x + 1, y) || {}).t === 'road' || (at(x - 1, y) || {}).t === 'road', ry = (at(x, y + 1) || {}).t === 'road' || (at(x, y - 1) || {}).t === 'road';
@@ -351,20 +468,94 @@ function drawTile(x, y, t) {
     if (rx || !ry) { ctx.moveTo(cx - tw / 4, cy - th / 4); ctx.lineTo(cx + tw / 4, cy + th / 4); }
     if (ry) { ctx.moveTo(cx + tw / 4, cy - th / 4); ctx.lineTo(cx - tw / 4, cy + th / 4); }
     ctx.stroke(); ctx.setLineDash([]);
-    // puddle reflections of the neon
     ctx.fillStyle = 'rgba(255,63,164,' + (0.06 + 0.04 * Math.sin(t * 1.3 + x * 2 + y)) + ')'; ctx.beginPath(); ctx.ellipse(cx + tw * 0.12, cy + th * 0.05, tw * 0.12, th * 0.08, 0, 0, 7); ctx.fill();
+    // busy streets get strings of paper lanterns, the busiest a glowing neon arch
+    if (busy > 12) {
+      const dx = rx || !ry ? 1 : -1, n = busy > 45 ? 4 : 3;
+      ctx.strokeStyle = 'rgba(40,30,60,0.9)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(cx - tw * 0.3 * dx, cy - th * 0.3 - th * 0.55); ctx.quadraticCurveTo(cx, cy - th * 0.35, cx + tw * 0.3 * dx, cy + th * 0.3 - th * 0.55); ctx.stroke();
+      for (let q = 1; q <= n; q++) { const u = q / (n + 1); glowDot(cx + (u - 0.5) * tw * 0.6 * dx, cy + (u - 0.5) * th * 0.6 - th * 0.55 + Math.sin(u * Math.PI) * th * 0.18, Math.max(1.5, tw * 0.03), (q + x) % 3 ? '#ff5a3c' : '#ffd35a', 6); }
+    }
+    if (busy > 45 && (x + y) % 3 === 0) {
+      ctx.strokeStyle = (x + y) % 2 ? '#2ff3ff' : '#ff3fa4'; ctx.lineWidth = 2; ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 10;
+      ctx.beginPath(); ctx.moveTo(cx - tw * 0.25, cy); ctx.lineTo(cx - tw * 0.25, cy - th * 1.1); ctx.lineTo(cx + tw * 0.25, cy - th * 1.1); ctx.lineTo(cx + tw * 0.25, cy); ctx.stroke(); ctx.shadowBlur = 0;
+    }
     return;
   }
   if (c.t === 'house') {
-    const lv = c.lv, cap = CAPS[Math.min(lv, f.allow || 1)] || 8, full = c.pop / cap;
-    const hgt = th * [0, 1.3, 2.6, 4.4][lv];
-    const pal = [null, ['#3a2d5e', '#241a40', '#1a1230'], ['#45285e', '#2c1842', '#1f1030'], ['#24334f', '#16203a', '#0f182c']][lv];
+    const lv = c.lv, cap = capOf({ i }, Math.min(lv, f.allow || 1)) || 8, full = c.pop / cap;
+    const wood = lv === 1 && (f.beauty || 0) >= 2;
+    const hgt = th * [0, 1.3, 2.6, 4.4][lv] * (0.85 + (sd % 5) * 0.07);
+    const pal = wood ? ['#6a4a34', '#4a3222', '#36241a'] : [null, ['#3a2d5e', '#241a40', '#1a1230'], ['#45285e', '#2c1842', '#1f1030'], ['#24334f', '#16203a', '#0f182c']][lv];
     const b = box(x, y, hgt, lv === 3 ? 0.14 : 0.18, pal[0], pal[1], pal[2], lv >= 2 && full > 0.9 ? (lv === 3 ? 'rgba(47,243,255,0.8)' : 'rgba(255,63,164,0.8)') : null);
     const nWin = [0, 4, 8, 12][lv];
-    windows(b, nWin, Math.round(Math.min(1, full) * nWin), lv === 3 ? ['#2ff3ff', '#bfe9ff'] : ['#ff8ad0', '#2ff3ff', '#ffd35a']);
-    if (lv === 3) { ctx.fillStyle = 'rgba(255,63,164,' + (0.6 + 0.4 * Math.sin(t * 3 + x)) + ')'; ctx.fillRect(b.T[0] - 1, b.T[1] - th * 0.6, 2, th * 0.6); ctx.beginPath(); ctx.arc(b.T[0], b.T[1] - th * 0.6, 2.5, 0, 7); ctx.fill(); }
+    windows(b, nWin, Math.round(Math.min(1, full) * nWin), wood ? ['#ffcf7a'] : lv === 3 ? ['#2ff3ff', '#bfe9ff'] : ['#ff8ad0', '#2ff3ff', '#ffd35a']);
+    if (wood) { // machiya: dark tiled roof and a red lantern by the door
+      ctx.fillStyle = '#25212e'; ctx.beginPath(); ctx.moveTo(b.L[0] - 3, b.L[1] + 1); ctx.lineTo(b.T[0], b.T[1] - th * 0.4); ctx.lineTo(b.R[0] + 3, b.R[1] + 1); ctx.lineTo(b.Bm[0], b.Bm[1] + 3); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#3a3448'; ctx.lineWidth = 1; ctx.stroke();
+      glowDot(b.Bm[0] - tw * 0.14, b.Bm[1] + b.h * 0.45, Math.max(2, tw * 0.045), '#ff3b2f', 10);
+    } else if (lv < 3) roofExtras(b, sd, t);
+    if (lv === 2) { // a vertical neon sign on the corner
+      const col = ['#ff3fa4', '#2ff3ff', '#ffd35a'][sd % 3], w = Math.max(5, tw * 0.1), hx = b.L[0] + (b.Bm[0] - b.L[0]) * 0.25, hy = b.L[1] + (b.Bm[1] - b.L[1]) * 0.25 + b.h * 0.12;
+      ctx.fillStyle = 'rgba(10,5,20,0.92)'; ctx.fillRect(hx - w / 2, hy, w, b.h * 0.7);
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.shadowColor = col; ctx.shadowBlur = Math.sin(t * 7 + sd) > -0.95 ? 8 : 0; ctx.strokeRect(hx - w / 2, hy, w, b.h * 0.7); ctx.shadowBlur = 0;
+      ctx.fillStyle = col; ctx.font = '900 ' + Math.max(6, Math.round(w * 0.8)) + 'px ' + JP; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const word = ['居酒屋', 'カラオケ', '喫茶', '質屋', '雀荘'][sd % 5];
+      [...word].forEach((ch, k) => ctx.fillText(ch, hx, hy + b.h * 0.7 * (k + 0.5) / word.length));
+    }
+    if (lv === 3) {
+      ctx.fillStyle = 'rgba(255,63,164,' + (0.6 + 0.4 * Math.sin(t * 3 + x)) + ')'; ctx.fillRect(b.T[0] - 1, b.T[1] - th * 0.6, 2, th * 0.6); ctx.beginPath(); ctx.arc(b.T[0], b.T[1] - th * 0.6, 2.5, 0, 7); ctx.fill();
+      // hologram billboard on the right face
+      const hue = (t * 40 + sd * 10) % 360, mx = (b.Bm[0] + b.R[0]) / 2, my = (b.Bm[1] + b.R[1]) / 2 + b.h * 0.3;
+      ctx.fillStyle = 'hsla(' + hue + ',90%,65%,0.35)'; ctx.beginPath(); ctx.moveTo(mx - tw * 0.16, my - th * 0.08 - b.h * 0.12); ctx.lineTo(mx + tw * 0.16, my - th * 0.24 - b.h * 0.12); ctx.lineTo(mx + tw * 0.16, my - th * 0.24 + b.h * 0.12); ctx.lineTo(mx - tw * 0.16, my - th * 0.08 + b.h * 0.12); ctx.closePath(); ctx.fill();
+    }
     const miss = !f.road ? 'ROAD' : !f.power && !f.food ? 'POWER + FOOD' : !f.power ? 'POWER' : !f.food ? 'FOOD' : '';
-    if (miss) badge(b.T[0], b.T[1] - 6, miss, '#ff4b6e');
+    if (miss) warn(b.T[0], b.T[1] - 6, miss, x, y);
+    return;
+  }
+  if (c.t === 'park') {
+    diamond(x, y); ctx.fillStyle = '#17281f'; ctx.fill();
+    const cx = sx(x, y), cy = sy(x, y) + th / 2;
+    ctx.fillStyle = '#3a2420'; ctx.fillRect(cx - 1.5, cy - th * 0.9, 3, th * 0.9);
+    for (const [ox2, oy2, r] of [[0, -1.1, 0.32], [-0.22, -0.85, 0.24], [0.22, -0.85, 0.24]]) { ctx.fillStyle = 'rgba(255,158,200,0.85)'; ctx.beginPath(); ctx.arc(cx + ox2 * tw * 0.5, cy + oy2 * th, r * tw * 0.5, 0, 7); ctx.fill(); }
+    const gg = ctx.createRadialGradient(cx, cy - th * 0.9, 1, cx, cy - th * 0.9, tw * 0.45); gg.addColorStop(0, 'rgba(255,180,220,0.25)'); gg.addColorStop(1, 'rgba(255,180,220,0)'); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(cx, cy - th * 0.9, tw * 0.45, 0, 7); ctx.fill();
+    for (let q = 0; q < 3; q++) { const u = (t * 0.25 + q / 3 + sd / 97) % 1; ctx.fillStyle = 'rgba(255,190,220,' + (1 - u) + ')'; ctx.fillRect(cx + Math.sin(u * 6 + q) * tw * 0.3, cy - th * 1.1 + u * th * 1.2, 2, 2); }
+    return;
+  }
+  if (c.t === 'shrine') {
+    diamond(x, y); ctx.fillStyle = '#2a2632'; ctx.fill();
+    const b = box(x, y, th * 0.6, 0.38, '#4a3030', '#3a2020', '#2a1616', null);
+    ctx.fillStyle = '#2a2230'; ctx.beginPath(); ctx.moveTo(b.L[0] - 4, b.L[1] + 1); ctx.lineTo(b.T[0], b.T[1] - th * 0.35); ctx.lineTo(b.R[0] + 4, b.R[1] + 1); ctx.lineTo(b.Bm[0], b.Bm[1] + 3); ctx.closePath(); ctx.fill();
+    const cx = sx(x, y), cy = sy(x, y) + th * 0.92, w = tw * 0.22, h = th * 0.95;
+    ctx.strokeStyle = '#ff3b2f'; ctx.lineWidth = Math.max(2, tw * 0.035); ctx.shadowColor = '#ff3b2f'; ctx.shadowBlur = 10;
+    ctx.beginPath(); ctx.moveTo(cx - w, cy); ctx.lineTo(cx - w, cy - h); ctx.moveTo(cx + w, cy); ctx.lineTo(cx + w, cy - h); ctx.moveTo(cx - w * 1.4, cy - h); ctx.lineTo(cx + w * 1.4, cy - h); ctx.moveTo(cx - w * 1.1, cy - h * 0.78); ctx.lineTo(cx + w * 1.1, cy - h * 0.78); ctx.stroke(); ctx.shadowBlur = 0;
+    return;
+  }
+  if (c.t === 'sento') {
+    const b = box(x, y, th * 1.0, 0.14, '#2f4a5e', '#1f3346', '#15253a', null);
+    const chx = b.T[0] + tw * 0.12, chy = b.T[1] + th * 0.2;
+    ctx.fillStyle = '#3a4656'; ctx.fillRect(chx - 2.5, chy - th * 1.6, 5, th * 1.6);
+    for (let q = 0; q < 3; q++) { const u = (t * 0.3 + q / 3) % 1; ctx.fillStyle = 'rgba(220,230,255,' + (0.35 * (1 - u)) + ')'; ctx.beginPath(); ctx.arc(chx + u * tw * 0.2, chy - th * 1.6 - u * th * 1.2, 3 + u * tw * 0.12, 0, 7); ctx.fill(); }
+    faceText(b, '♨', '#9fd8ff', t);
+    if (!f.road) warn(b.T[0], b.T[1] - 6, 'ROAD', x, y);
+    return;
+  }
+  if (c.t === 'arcade') {
+    const hue = (t * 60) % 360, on = f.power;
+    const b = box(x, y, th * 1.2, 0.12, '#3a1f4a', '#25142f', '#1a0e22', on ? 'hsl(' + hue + ',90%,60%)' : null);
+    if (on) for (let q = 0; q < 3; q++) { ctx.strokeStyle = 'hsl(' + ((hue + q * 120) % 360) + ',90%,60%)'; ctx.lineWidth = 1.5; const k = 0.3 + q * 0.2; ctx.beginPath(); ctx.moveTo(b.L[0], b.L[1] + b.h * k); ctx.lineTo(b.Bm[0], b.Bm[1] + b.h * k); ctx.stroke(); }
+    faceText(b, 'ゲ', on ? '#ffd35a' : 'rgba(150,130,180,0.6)', t);
+    if (!f.road) warn(b.T[0], b.T[1] - 6, 'ROAD', x, y); else if (!on) warn(b.T[0], b.T[1] - 6, 'POWER', x, y);
+    return;
+  }
+  if (c.t === 'office') {
+    const on = f.power, b = box(x, y, th * 6.2, 0.2, '#1f2d4d', '#142038', '#0e182a', on ? 'rgba(47,243,255,0.5)' : null);
+    windows(b, 16, on ? 13 + (sd % 4) : 0, ['#9ff6ff', '#2ff3ff', '#bfe9ff']);
+    if (on) {
+      const hue = (t * 30 + sd * 20) % 360, mx = (b.Bm[0] + b.R[0]) / 2, my = (b.Bm[1] + b.R[1]) / 2 + b.h * 0.25;
+      ctx.fillStyle = 'hsla(' + hue + ',90%,62%,0.4)'; ctx.fillRect(mx - tw * 0.12, my - b.h * 0.12, tw * 0.24, b.h * 0.24);
+      if (Math.sin(t * 2.5 + sd) > 0) glowDot(b.T[0], b.T[1] - 3, 2.5, '#ff4b6e', 12);
+    }
+    if (!f.road) warn(b.T[0], b.T[1] - 6, 'ROAD', x, y); else if (!on) warn(b.T[0], b.T[1] - 6, 'POWER', x, y);
     return;
   }
   if (c.t === 'power') {
@@ -386,7 +577,7 @@ function drawTile(x, y, t) {
     ctx.fillStyle = lit ? col : 'rgba(150,130,180,0.6)'; ctx.font = '900 ' + Math.round(w * 0.75) + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(c.word || '夜', cx, cy - hgt * 0.7);
     if (lit) { const gg = ctx.createRadialGradient(cx, cy, 2, cx, cy, tw * 0.6); gg.addColorStop(0, hexA(col, 0.25)); gg.addColorStop(1, hexA(col, 0)); ctx.fillStyle = gg; ctx.beginPath(); ctx.ellipse(cx, cy, tw * 0.6, th * 0.6, 0, 0, 7); ctx.fill(); }
-    else badge(cx, cy - hgt - 4, 'POWER', '#ff4b6e');
+    else warn(cx, cy - hgt - 4, 'POWER', x, y);
     return;
   }
   if (c.t === 'station') {
@@ -395,7 +586,7 @@ function drawTile(x, y, t) {
     ctx.strokeStyle = lastTrain() ? '#ff3fa4' : 'rgba(255,211,90,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.fillStyle = lastTrain() ? '#ff3fa4' : '#ffd35a'; ctx.font = '900 ' + Math.round(tw * 0.17) + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10; ctx.fillText('駅', (b.L[0] + b.Bm[0]) / 2, (b.L[1] + b.Bm[1]) / 2 + b.h * 0.5); ctx.shadowBlur = 0;
-    if (!f.road) badge(b.T[0], b.T[1] - 6, 'ROAD', '#ff4b6e');
+    if (!f.road) warn(b.T[0], b.T[1] - 6, 'ROAD', x, y);
     return;
   }
   if (c.t === 'yatai') {
@@ -405,13 +596,23 @@ function drawTile(x, y, t) {
     ctx.fillStyle = glow; ctx.beginPath(); ctx.ellipse(cx, cy - th * 0.2, tw * 0.7, th * 0.7, 0, 0, 7); ctx.fill();
     if (ok(im)) { const w = tw * 0.95, h = w * im.naturalHeight / im.naturalWidth; ctx.drawImage(im, cx - w / 2, cy - h, w, h); }
     else box(x, y, th * 0.6, 0.22, '#5a2a1a', '#3a1a10', '#2a120a', null);
-    if (!f.road) badge(cx, cy - tw * 0.95, 'ROAD', '#ff4b6e');
+    if (!f.road) warn(cx, cy - tw * 0.95, 'ROAD', x, y);
     else if (c.famous === S.nt.n + 1) badge(cx, cy - tw * 0.95, '★ FAMOUS x2', '#ffd35a');
-    else if (c.rushN !== S.nt.n + 1) badge(cx, cy - tw * 0.95, 'RUSH! tap', '#2ff3ff', Math.sin(t * 5) > 0);
+    else if (c.rushN !== S.nt.n + 1) {
+      if (tw >= 70 || tool === 'look' || (badgeNear && Math.abs(badgeNear.x - x) + Math.abs(badgeNear.y - y) <= 2)) badge(cx, cy - tw * 0.95, 'RUSH! tap', '#2ff3ff', Math.sin(t * 5) > 0);
+      else glowDot(cx, cy - tw * 0.95 - 6, Math.sin(t * 5) > 0 ? 4.5 : 3.5, '#2ff3ff', 10);
+    }
     return;
   }
 }
 function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+let badgeNear = null;
+function warn(x, y, txt, tx, ty) {
+  const full = tw >= 70 || tool === 'look' || (badgeNear && Math.abs(badgeNear.x - tx) + Math.abs(badgeNear.y - ty) <= 2);
+  if (full) return badge(x, y, txt, '#ff4b6e');
+  ctx.fillStyle = '#ff4b6e'; ctx.beginPath(); ctx.arc(x, y - 8, 5.5, 0, 7); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = '900 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt === 'ROAD' ? 'R' : txt === 'POWER' ? '⚡' : txt === 'FOOD' ? 'F' : '!', x, y - 7.5);
+}
 function badge(x, y, txt, col, pulse) {
   ctx.font = '800 12px system-ui, sans-serif';
   const w = ctx.measureText(txt).width + 12;
@@ -425,7 +626,7 @@ let walkers = [];
 function roadTiles() { return tiles.filter(o => o.c.t === 'road'); }
 function stepWalkers(dt) {
   const roads = roadTiles();
-  const want = Math.min(40, Math.floor(totalPop() / 6) + (lastTrain() ? 12 : 0));
+  const want = Math.min(70, Math.floor(totalPop() / 6) + (lastTrain() ? 12 : 0));
   walkers = walkers.filter(w => { const c = at(Math.round(w.tx), Math.round(w.ty)); return c && c.t === 'road'; });
   while (walkers.length < want && roads.length) {
     const r = roads[Math.floor(Math.random() * roads.length)];
@@ -544,7 +745,7 @@ function hud(force) {
   $('money').textContent = yen(S.money);
   $('rate').textContent = (rate < 0 ? '-' : '+') + yen(Math.abs(rate)) + ' / sec';
   $('rate').style.color = rate < 0 ? '#ff4b6e' : '';
-  $('pop').textContent = totalPop();
+  const p = totalPop(); $('pop').textContent = p; $('rank').textContent = 'residents · ' + rankOf(p);
   $('clock').textContent = clockStr();
   $('clockSub').textContent = lastTrain() ? 'LAST TRAIN' : 'night ' + (S.nt.n + 1);
   $('clockBox').classList.toggle('lt', lastTrain());
@@ -559,7 +760,7 @@ function hud(force) {
     if (force && t === newBtn) { b.classList.add('new'); setTimeout(() => b.classList.remove('new'), 3500); }
   });
   $('btnMute').textContent = muted ? 'Sound off' : 'Sound on';
-  if (force) newBtn = null;
+  if (force) { newBtn = null; layout(); }
 }
 
 // ---------- Input ----------
@@ -571,9 +772,14 @@ const HELP = {
   yatai: 'A yatai alley feeds 40 residents within 2 squares. Different dishes close together share customers (hashigo bonus); the same dish splits them.',
   neon: 'A lit neon sign lets full housing within 2 squares grow into a neon block (20 residents).',
   station: 'The station turns neon blocks within 3 squares into towers, and at the last train nearby alleys earn x3.',
+  park: 'A sakura park makes the homes next to it nicer: more rent, and wooden machiya where parks cluster.',
+  sento: 'A sento (public bath) lets homes within 2 squares fit 25% more people.',
+  arcade: 'An arcade earns from residents within 3 squares and makes yatai alleys within 2 busier (+20%). Uses 2 power.',
+  shrine: 'A shrine makes homes within 2 squares very pleasant: rent +50% and machiya style.',
+  office: 'An office tower earns from up to 250 residents within 3 squares. Uses 3 power.',
   bull: 'Remove gives half the price back. Drag to remove several.',
 };
-const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1 };
+const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1, park: 1, sento: 1, arcade: 1, shrine: 1, office: 1 };
 document.querySelectorAll('#tools button').forEach(b => b.addEventListener('click', () => {
   tool = b.dataset.t; pending = null;
   if (!S.tips[tool]) { S.tips[tool] = 1; tip(HELP[tool], 7); }
@@ -636,5 +842,5 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 resize(); solve(); hud();
-if (!S.tips.start) { S.tips.start = 1; tip('Your first street is open! Add housing next to the road. Tap the ramen alley to serve its rush.', 8); }
+if (!S.tips.start) { S.tips.start = 1; tip('Your first street is open! Add housing next to the road, plant sakura parks, and tap the ramen alley to serve its rush.', 8); }
 requestAnimationFrame(frame);
