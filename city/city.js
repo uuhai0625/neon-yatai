@@ -14,10 +14,17 @@ const B = {
   arcade:  { cost: 600,  name: 'Arcade' },
   shrine:  { cost: 800,  name: 'Shrine' },
   office:  { cost: 1500, name: 'Office Tower' },
+  konbini: { cost: 350,  name: 'Konbini' },
+  catcafe: { cost: 500,  name: 'Cat Café' },
+  substation: { cost: 1100, name: 'Substation' },
+  karaoke: { cost: 900,  name: 'Karaoke Tower' },
+  holo:    { cost: 1600, name: 'Holo Billboard' },
+  capsule: { cost: 1300, name: 'Capsule Hotel' },
+  pagoda:  { cost: 5000, name: 'Pagoda' },
   yagura:  { cost: 0,    name: 'Festival Yagura' }, // won at a festival, never bought
   find:    { cost: 0,    name: 'Landmark' },        // found in the fog when new land opens
 };
-const REACH_R = { power: 3, yatai: 2, neon: 2, station: 3, park: 1, sento: 2, arcade: 3, shrine: 2, office: 3, yagura: 2 };
+const REACH_R = { power: 3, yatai: 2, neon: 2, station: 3, park: 1, sento: 2, arcade: 3, shrine: 2, office: 3, yagura: 2, konbini: 1, catcafe: 2, substation: 4, karaoke: 3, holo: 3, capsule: 3, pagoda: 3 };
 const LAND0 = 12; // the open square in the middle; goals open more land around it
 const SKY_STEPS = [ // the skyline changes as the district grows
   { pop: 60,   k: 'drones', t: 'Delivery drones now fly over your district.' },
@@ -29,6 +36,18 @@ const RANKS = [[0, 'Back Alley'], [60, 'Yokocho'], [200, 'Downtown'], [450, 'Neo
 const DISHES = ['ramen', 'yakitori', 'oden', 'takoyaki', 'gyoza', 'taiyaki', 'kakigori', 'tea'];
 const DISH_NAME = { ramen: 'Ramen', yakitori: 'Yakitori', oden: 'Oden', takoyaki: 'Takoyaki', gyoza: 'Gyoza', taiyaki: 'Taiyaki', kakigori: 'Kakigori', tea: 'Matcha' };
 const NEON_WORDS = ['食', '酒', '夜', '電', '麺', '湯', '宿', '福'];
+const SUB_CAP = 16, KONBINI_CAP = 16;
+// how each newer building is drawn: picture width, glow, and a lit box with one sign letter until the picture loads
+const NEWK = {
+  konbini:    { w: 0.9,  glow: 'rgba(160,255,220,0.25)', pow: 1, h: 0.9, g: 'コ', edge: '#7dffc8', c: ['#dfe9ee', '#9fb4c0', '#7a8e9a'] },
+  catcafe:    { w: 0.88, glow: 'rgba(255,160,200,0.25)', pow: 0, h: 1.3, g: '猫', edge: '#ff9fd0', c: ['#6a4a3a', '#4a3226', '#3a261c'] },
+  substation: { w: 0.95, glow: 'rgba(47,243,255,0.25)', pow: 0, h: 0.9, g: '⚡', edge: '#2ff3ff', c: ['#5a6470', '#3e4650', '#2e343c'] },
+  karaoke:    { w: 0.78, glow: 'rgba(255,90,209,0.3)',  pow: 1, h: 3.2, g: '♪', edge: '#ff5ad1', c: ['#3a1f4a', '#25142f', '#1a0e22'] },
+  holo:       { w: 0.85, glow: 'rgba(160,120,255,0.3)', pow: 1, h: 4.2, g: '◇', edge: '#b48cff', c: ['#2a2f3a', '#1c2029', '#14171e'] },
+  capsule:    { w: 0.86, glow: 'rgba(255,211,140,0.25)', pow: 1, h: 4.6, g: '眠', edge: '#ffd38c', c: ['#c8ccd2', '#8c929a', '#6a7078'] },
+  pagoda:     { w: 0.9,  glow: 'rgba(255,190,90,0.3)',  pow: 0, h: 5.2, g: '塔', edge: '#ffbe5a', c: ['#4a2a22', '#341c16', '#26140f'] },
+};
+const BIZ = { arcade: { pow: 2, r: 3, k: 0.06, max: 150 }, office: { pow: 3, r: 3, k: 0.1, max: 250 }, karaoke: { pow: 2, r: 3, k: 0.04, max: 200 }, capsule: { pow: 2, r: 0, k: 0, max: 0 } };
 const POWER_R = 3, POWER_CAP = 6, FOOD_R = 2, FOOD_CAP = 40, HYPE_R = 2, STATION_R = 3;
 const CAPS = [0, 8, 20, 40]; // residents per housing level: 1 = walk-up, 2 = neon block (needs a sign), 3 = tower (sign + station)
 const YATAI_PAY = 0.2, RENT = 0.02, UNIT_UPKEEP = 0.3, NEON_UPKEEP = 0.3; // a plant only costs for the units it actually sends out
@@ -36,18 +55,20 @@ const COST_GROW = 1.07; // each extra building of the same kind costs 7% more (r
 const NIGHT_SEC = 360, NIGHT_MIN = 660, LT0 = 330, LT1 = 390; // 18:00 -> 05:00 in 6 minutes; last train 23:30-0:30
 const GOALS = [
   { pop: 20,   r: 200,   t: 'Reach 20 residents' },
-  { rush: 1,   r: 300,   t: 'Tap a yatai alley and serve its rush' },
+  { rush: 1,   r: 300,   t: 'Tap a yatai alley and serve its rush', unlock: 'konbini' },
   { pop: 40,   r: 400,   t: 'Reach 40 residents', unlock: 'neon' },
   { lvl: 2,    r: 600,   t: 'Grow a neon block (full housing near a lit sign)', unlock: 'sento' },
   { pop: 80,   r: 800,   t: 'Reach 80 residents', unlock: 'arcade', land: 16 },
   { pop: 120,  r: 1500,  t: 'Reach 120 residents', unlock: 'station' },
+  { pop: 160,  r: 1800,  t: 'Reach 160 residents', unlock: 'catcafe' },
   { lvl: 3,    r: 2500,  t: 'Raise a tower (neon + station nearby)', unlock: 'shrine' },
-  { dawn: 1,   r: 2000,  t: 'Keep the district open until dawn' },
+  { dawn: 1,   r: 2000,  t: 'Keep the district open until dawn', unlock: 'substation' },
   { pop: 250,  r: 4000,  t: 'Reach 250 residents', unlock: 'office', land: 20 },
-  { pop: 400,  r: 8000,  t: 'Reach 400 residents', land: 24 },
-  { pop: 600,  r: 15000, t: 'Reach 600 residents' },
-  { pop: 900,  r: 30000, t: 'Reach 900 residents' },
-  { pop: 1300, r: 50000, t: 'Reach 1,300 residents' },
+  { pop: 400,  r: 8000,  t: 'Reach 400 residents', land: 24, unlock: 'karaoke' },
+  { pop: 600,  r: 15000, t: 'Reach 600 residents', unlock: 'holo' },
+  { pop: 900,  r: 30000, t: 'Reach 900 residents', unlock: 'capsule' },
+  { pop: 1300, r: 50000, t: 'Reach 1,300 residents', unlock: 'pagoda' },
+  { pop: 1800, r: 80000, t: 'Reach 1,800 residents' },
 ];
 const goalReward = g => Math.max(g.r, Math.round(Math.max(0, rate) * 45)); // rewards keep up with a growing city
 const $ = id => document.getElementById(id);
@@ -62,7 +83,8 @@ for (const d of DISHES) { IMG['stall_' + d] = new Image(); IMG['stall_' + d].src
 const WALKERS = ['cust_a', 'cust_b', 'w_salaryman', 'w_courier', 'w_musician'];
 for (const k of WALKERS) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.webp'; }
 // painted buildings (Midjourney, cut out): three variants per kind so a street doesn't look copy-pasted
-const ART = { walkup: ['a', 'b', 'c', 'd', 'e', 'f'], machiya: ['a', 'b', 'c', 'd', 'e', 'f'], neon: ['a', 'b', 'c', 'd', 'e', 'f'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'] };
+const ART = { walkup: ['a', 'b', 'c', 'd', 'e', 'f'], machiya: ['a', 'b', 'c', 'd', 'e', 'f'], neon: ['a', 'b', 'c', 'd', 'e', 'f'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'],
+  konbini: ['a'], catcafe: ['a'], substation: ['a'], karaoke: ['a'], holo: ['a'], capsule: ['a'], pagoda: ['a'] };
 for (const k in ART) for (const v of ART[k]) { const n = 'b_' + k + '_' + v; IMG[n] = new Image(); IMG[n].src = 'assets/' + n + '.webp'; }
 function artFor(kind, sd) { const vs = ART[kind]; if (!vs || !vs.length) return null; const im = IMG['b_' + kind + '_' + vs[sd % vs.length]]; return ok(im) ? im : null; }
 const DARK = new Map();
@@ -100,6 +122,76 @@ function fresh() {
   hideFinds(s);
   return s;
 }
+// ---------- Lasting progress: the Night Notebook and moving to new districts ----------
+const SLOT = (new URLSearchParams(location.search).get('slot') || '').replace(/\W/g, '').slice(0, 12), META_KEY = 'neoncity_meta' + SLOT;
+function loadMeta() {
+  const m = { district: 1, lanterns: 0, perks: {}, got: {}, c: {} };
+  try { const d = JSON.parse(localStorage.getItem(META_KEY)); if (d && typeof d === 'object') { for (const k of ['district', 'lanterns']) if (Number.isFinite(d[k])) m[k] = d[k]; for (const k of ['perks', 'got', 'c']) if (d[k] && typeof d[k] === 'object') m[k] = d[k]; } } catch (e) {}
+  return m;
+}
+const M = loadMeta();
+const saveMeta = () => { try { localStorage.setItem(META_KEY, JSON.stringify(M)); } catch (e) {} };
+const cnt = k => M.c[k] || 0;
+function bump(k, v) { M.c[k] = Math.max(cnt(k), 0) + (v == null ? 1 : v); checkNotes(); saveMeta(); }
+function best(k, v) { if (v > cnt(k)) { M.c[k] = v; checkNotes(); } } // saved with the next autosave
+const DISTRICTS = ['Kagerou Alley', 'Harbor Ward', 'Onsen Hill', 'Canal Quarter', 'Old Lantern Town', 'Skyline Heights', 'Moonlit Docks', 'Neon Summit'];
+const districtName = () => DISTRICTS[(M.district - 1) % DISTRICTS.length] + (M.district > DISTRICTS.length ? ' ' + (1 + Math.floor((M.district - 1) / DISTRICTS.length)) : '');
+// every page of the notebook gives stars; every star is +1% income in every district
+const NOTES = [
+  ['pop100', 'Home for 100', 'Reach 100 residents in one district', () => cnt('pop') >= 100, 1],
+  ['pop500', 'Neon Ward', 'Reach 500 residents in one district', () => cnt('pop') >= 500, 2],
+  ['pop1000', 'Nightless City', 'Reach 1,000 residents in one district', () => cnt('pop') >= 1000, 3],
+  ['pop2000', 'Megacity', 'Reach 2,000 residents in one district', () => cnt('pop') >= 2000, 3],
+  ['rush10', 'Quick Hands', 'Serve 10 in one rush', () => cnt('rushBest') >= 10, 1],
+  ['rush15', 'Yatai Master', 'Serve 15 in one rush', () => cnt('rushBest') >= 15, 2],
+  ['rush20', 'Legend of the Alley', 'Serve 20 in one rush', () => cnt('rushBest') >= 20, 3],
+  ['rushes50', 'Regular Cook', 'Serve 50 rushes in total', () => cnt('rushes') >= 50, 2],
+  ['fest1', 'First Fireworks', 'Win a festival', () => cnt('fests') >= 1, 1],
+  ['fest5', 'Festival Town', 'Win 5 festivals', () => cnt('fests') >= 5, 2],
+  ['fest15', 'Matsuri Legend', 'Win 15 festivals', () => cnt('fests') >= 15, 3],
+  ['vip1', 'Star Spotter', 'Spot a celebrity', () => cnt('vips') >= 1, 1],
+  ['vip10', 'Paparazzi', 'Spot 10 celebrities', () => cnt('vips') >= 10, 2],
+  ['fix5', 'Night Electrician', 'Fix 5 blackouts', () => cnt('fixes') >= 5, 1],
+  ['wish5', 'Good Neighbour', 'Grant 5 wishes', () => cnt('wishes') >= 5, 1],
+  ['wish30', 'Wish Keeper', 'Grant 30 wishes', () => cnt('wishes') >= 30, 2],
+  ['wish100', 'Guardian of the Street', 'Grant 100 wishes', () => cnt('wishes') >= 100, 3],
+  ['finds', 'Fog Explorer', 'Find all four kinds of landmark', () => ['relic', 'pier', 'ruin', 'cargo'].every(k => cnt('find_' + k)), 2],
+  ['tower1', 'First Tower', 'Raise a tower', () => cnt('towers') >= 1, 1],
+  ['tower10', 'Skyline', 'Raise 10 towers in total', () => cnt('towers') >= 10, 2],
+  ['hashigo', 'Hashigo Night', 'An alley with three different dishes around it', () => cnt('hashigo3') >= 1, 2],
+  ['architect', 'Architect', 'Build every kind of building at least once', () => BUILDABLE.every(k => cnt('built_' + k)), 3],
+  ['nights10', 'Night Owl', 'See 10 dawns', () => cnt('dawns') >= 10, 1],
+  ['nights50', 'Never Sleeps', 'See 50 dawns', () => cnt('dawns') >= 50, 2],
+  ['move1', 'New Streets', 'Move to a second district', () => M.district >= 2, 2],
+  ['move5', 'City Maker', 'Build 5 districts', () => M.district >= 5, 3],
+];
+const BUILDABLE = ['road', 'house', 'power', 'yatai', 'park', 'neon', 'sento', 'arcade', 'station', 'shrine', 'office', 'konbini', 'catcafe', 'substation', 'karaoke', 'holo', 'capsule', 'pagoda'];
+const stars = () => NOTES.reduce((s, n) => s + (M.got[n[0]] ? n[4] : 0), 0), maxStars = NOTES.reduce((s, n) => s + n[4], 0);
+function checkNotes() {
+  for (const n of NOTES) if (!M.got[n[0]] && n[3]()) { M.got[n[0]] = 1; noteToast(n); }
+}
+let noteQ = [];
+function noteToast(n) { noteQ.push(n); sfx('goal'); }
+// perks bought with Legend Lanterns (earned when you move on), kept in every district
+const PERKS = [
+  ['fame', 'Night Market Fame', 'All income +10% per level', 10, l => 2 + l * 2],
+  ['inv', 'Neon Investors', 'Start each district with +¥600 per level', 5, l => 1 + l],
+  ['guild', 'Builders\' Guild', 'Buildings cost 5% less per level', 5, l => 2 + l * 2],
+  ['fest', 'Festival Spirit', 'Festival targets 10% lower, prizes +25% per level', 3, l => 3 + l * 2],
+  ['wish', 'Wish Keeper', 'One more wish at a time, thank-yous +25% per level', 3, l => 3 + l * 2],
+];
+const perk = k => M.perks[k] || 0;
+const META_MUL = () => (1 + 0.01 * stars()) * (1 + 0.1 * perk('fame'));
+const lanternsFor = () => Math.floor(Math.sqrt(Math.max(0, totalPop())) / 3) + Math.floor(S.goal / 3);
+const canMove = () => totalPop() >= 450;
+function moveDistrict() {
+  if (!canMove()) return;
+  const got = lanternsFor(); M.lanterns += got; M.district++; best('pop', totalPop());
+  S = fresh(); S.money += 600 * perk('inv'); saveMeta(); save(); solve(); cam.set = false; layout(); walkers = []; hud(true);
+  tip('Welcome to ' + districtName() + '! You brought ' + got + ' Legend Lanterns: spend them in the Notebook on perks that last forever.', 10);
+  checkNotes();
+}
+
 // ---------- Landmarks hidden in the fog ----------
 const FINDS = {
   relic: { name: 'Moss Shrine', jp: '社', col: '#ff6a5a', what: 'homes within 2 are very pleasant (rent +50%)' },
@@ -121,7 +213,7 @@ function revealFinds() { // called when land opens: the fog lifts off whatever w
   for (let i = 0; i < N * N; i++) {
     const c = S.grid[i], x = i % N, y = Math.floor(i / N);
     if (c.t !== 'find' || c.seen || !isOpen(x, y)) continue;
-    c.seen = 1; const F = FINDS[c.k]; lvlFlash.push({ x, y, t: 0 });
+    c.seen = 1; const F = FINDS[c.k]; lvlFlash.push({ x, y, t: 0 }); bump('find_' + c.k);
     if (c.k === 'cargo') { const v = Math.max(300, Math.round(Math.max(1, rate) * 60)); S.money += v; floatAt(x, y, '+' + yen(v), '#ffd35a'); Object.assign(c, { t: null }); delete c.k; delete c.seen; tip('The fog lifted! You found ' + F.name + ': ' + F.what + ' for ' + yen(v) + '.', 8); }
     else tip('The fog lifted! You found a ' + F.name + ': ' + F.what + '.', 8);
     sfx('goal');
@@ -147,9 +239,9 @@ function load() {
   } catch (e) { return null; }
 }
 let S = load() || fresh();
-const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} };
+const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} saveMeta(); };
 const count = t => S.grid.reduce((n, c) => n + (c.t === t ? 1 : 0), 0);
-const costOf = t => t === 'road' ? B.road.cost : Math.round(B[t].cost * Math.pow(COST_GROW, count(t)));
+const costOf = t => t === 'road' ? B.road.cost : Math.round(B[t].cost * Math.pow(COST_GROW, count(t)) * (1 - 0.05 * perk('guild')));
 const isOpen = (x, y) => { const o = (N - S.land) / 2; return x >= o && y >= o && x < o + S.land && y < o + S.land; };
 const at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? null : S.grid[y * N + x]);
 const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // square reach, easy to read on a grid
@@ -165,34 +257,39 @@ function solve() {
   tiles = S.grid.map((c, i) => ({ c, x: i % N, y: Math.floor(i / N), i }));
   info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false, hype: false, station: false, allow: 1, alley: null, grow: false, beauty: 0, capMul: 1, busy: 0 }));
   const of = t => tiles.filter(o => o.c.t === t);
-  const plants = of('power').map(o => ({ ...o, left: POWER_CAP }));
-  const nearPlant = o => plants.filter(p => dist(p, o) <= POWER_R).sort((a, b) => dist(a, o) - dist(b, o));
+  const plants = of('power').map(o => ({ ...o, left: POWER_CAP, cap: POWER_CAP, r: POWER_R })).concat(of('substation').map(o => ({ ...o, left: SUB_CAP, cap: SUB_CAP, r: 4 })));
+  const nearPlant = o => plants.filter(p => dist(p, o) <= p.r).sort((a, b) => dist(a, o) - dist(b, o));
   const usePower = (o, units) => { const p = nearPlant(o).find(p => p.left >= units); if (p) { p.left -= units; return true; } return false; };
   // signs light up first: an unlit sign brings nobody
-  const signs = of('neon');
-  for (const s of signs) info[s.i].power = usePower(s, 1);
+  const signs = of('neon').concat(of('holo'));
+  for (const s of signs) info[s.i].power = usePower(s, s.c.t === 'holo' ? 2 : 1);
   const station = tiles.find(o => o.c.t === 'station' && info[o.i].road);
   const houses = of('house'), parks = of('park'), shrines = of('shrine'), sentos = of('sento').filter(o => info[o.i].road), yaguras = of('yagura');
+  const cafes = of('catcafe').filter(o => info[o.i].road), pagodas = of('pagoda');
   const finds = k => tiles.filter(o => o.c.t === 'find' && o.c.k === k && o.c.seen), relics = finds('relic'), ruins = finds('ruin'), piers = finds('pier');
   if (S.ev && S.ev.k === 'blackout') { const p = plants.find(p => p.x === S.ev.x && p.y === S.ev.y); if (p) p.left = 0; } // the plant that went dark sends nothing
   for (const h of houses) {
     const f = info[h.i];
-    f.hype = signs.some(s => info[s.i].power && dist(s, h) <= HYPE_R);
+    f.hype = signs.some(s => info[s.i].power && dist(s, h) <= (s.c.t === 'holo' ? 3 : HYPE_R));
     f.station = !!station && dist(station, h) <= STATION_R;
     f.allow = f.hype ? (f.station ? 3 : 2) : 1;
     // parks and shrines make a street pleasant: higher rent, and walk-ups turn into wooden machiya
-    f.beauty = Math.min(4, parks.filter(p => dist(p, h) <= 1).length + 2 * shrines.filter(p => dist(p, h) <= 2).length + 2 * yaguras.filter(p => dist(p, h) <= 2).length + 2 * relics.filter(p => dist(p, h) <= 2).length);
+    f.beauty = Math.min(6, parks.filter(p => dist(p, h) <= 1).length + 2 * shrines.filter(p => dist(p, h) <= 2).length + 2 * yaguras.filter(p => dist(p, h) <= 2).length + 2 * relics.filter(p => dist(p, h) <= 2).length
+      + cafes.filter(p => dist(p, h) <= 2).length + 2 * pagodas.filter(p => dist(p, h) <= 3).length);
     f.capMul = (sentos.some(p => dist(p, h) <= 2) ? 1.25 : 1) * (ruins.some(p => dist(p, h) <= 3) ? 1.15 : 1); // a public bath nearby lets more people share a home
   }
   // homes closest to a plant are served first, so it is easy to see who loses power
   const pd = h => { const p = nearPlant(h)[0]; return p ? dist(p, h) : 99; };
   for (const h of houses.slice().sort((a, b) => pd(a) - pd(b) || a.i - b.i)) info[h.i].power = usePower(h, Math.min(h.c.lv, info[h.i].allow));
-  const biz = tiles.filter(o => (o.c.t === 'arcade' || o.c.t === 'office'));
-  for (const b of biz) info[b.i].power = info[b.i].road && usePower(b, b.c.t === 'arcade' ? 2 : 3);
-  const alleys = of('yatai').filter(o => info[o.i].road).map(o => ({ ...o, left: FOOD_CAP, served: 0 }));
+  const biz = tiles.filter(o => BIZ[o.c.t]);
+  for (const b of biz) info[b.i].power = info[b.i].road && usePower(b, BIZ[b.c.t].pow);
+  for (const k of of('konbini')) info[k.i].power = info[k.i].road && usePower(k, 1);
+  const alleys = of('yatai').filter(o => info[o.i].road).map(o => ({ ...o, left: FOOD_CAP, served: 0, r: FOOD_R }));
+  const konbinis = of('konbini').filter(o => info[o.i].road && info[o.i].power).map(o => ({ ...o, left: KONBINI_CAP, served: 0, r: 1, kon: true }));
+  const feeders = alleys.concat(konbinis);
   for (const h of houses) {
     const need = Math.max(1, h.c.pop);
-    const a = alleys.filter(a => a.left >= need && dist(a, h) <= FOOD_R).sort((p, q) => dist(p, h) - dist(q, h))[0];
+    const a = feeders.filter(a => a.left >= need && dist(a, h) <= a.r).sort((p, q) => (p.kon - q.kon) || dist(p, h) - dist(q, h))[0]; // alleys first, the konbini takes who is left
     if (a) { a.left -= need; a.served += h.c.pop; info[h.i].food = true; info[h.i].alley = a; }
   }
   // a home only grows a floor if its plant and alley have room for the extra people
@@ -202,6 +299,7 @@ function solve() {
   }
   const lt = lastTrain(), arcades = biz.filter(b => b.c.t === 'arcade' && info[b.i].power);
   let inc = 0;
+  for (const k of konbinis) { info[k.i].served = k.served; info[k.i].left = k.left; inc += k.served * YATAI_PAY * 0.6; }
   for (const a of alleys) {
     const f = info[a.i];
     // hashigo: different dishes within 2 squares share customers who hop between them; the same dish splits them
@@ -210,21 +308,27 @@ function solve() {
     f.arcade = arcades.some(b => dist(b, a) <= 2); if (f.arcade) mix *= 1.2; // gamers get hungry
     f.pier = piers.some(p => dist(p, a) <= 2); if (f.pier) mix *= 1.3;
     f.yag = yaguras.some(p => dist(p, a) <= 2); if (f.yag) mix *= 1.25;
-    f.mix = Math.max(0.5, Math.min(1.8, mix));
+    f.pagoda = pagodas.some(p => dist(p, a) <= 3); if (f.pagoda) mix *= 1.2;
+    f.mix = Math.max(0.5, Math.min(2.4, mix));
     f.served = a.served; f.left = a.left;
     f.train = lt && !!station && dist(station, a) <= STATION_R;
     f.boost = (a.c.famous === S.nt.n + 1 ? 2 : 1) * (f.train ? 3 : 1) * f.mix * (festOn() ? 1.5 : 1) * (S.ev && S.ev.k === 'rain' ? 1.5 : 1);
     inc += a.served * YATAI_PAY * f.boost;
   }
-  // arcades and offices earn from the people living around them
+  // businesses earn from the people living around them
+  const st = tiles.find(o => o.c.t === 'station');
   for (const b of biz) {
-    const f = info[b.i]; if (!f.power) { f.earn = 0; continue; }
-    const res = houses.reduce((s, h) => s + (dist(h, b) <= 3 ? h.c.pop : 0), 0);
-    f.res = res; f.earn = b.c.t === 'arcade' ? 0.06 * Math.min(res, 150) : 0.1 * Math.min(res, 250); inc += f.earn;
+    const f = info[b.i], d = BIZ[b.c.t]; if (!f.power) { f.earn = 0; continue; }
+    const res = houses.reduce((s, h) => s + (dist(h, b) <= d.r ? h.c.pop : 0), 0);
+    f.res = res; f.earn = d.k * Math.min(res, d.max);
+    if (b.c.t === 'karaoke' && S.nt.m >= LT0) f.earn *= 2; // after the last train the night owls sing
+    if (b.c.t === 'capsule') { f.earn = 2 + (st && dist(st, b) <= 3 ? (lt ? 12 : 4) : 0); } // travellers who missed the last train sleep here
+    inc += f.earn;
   }
+  for (const c of cafes) { const res = houses.reduce((s, h) => s + (dist(h, c) <= 2 ? h.c.pop : 0), 0); info[c.i].res = res; info[c.i].earn = 0.05 * Math.min(res, 120); inc += info[c.i].earn; }
   for (const o of tiles) if (o.c.t === 'road') { let p = 0; for (const h of houses) if (dist(h, o) <= 1) p += h.c.pop; info[o.i].busy = p; }
-  const units = plants.reduce((s, p) => s + POWER_CAP - p.left, 0);
-  rate = inc + houses.reduce((s, h) => s + h.c.pop * RENT * (1 + 0.25 * info[h.i].beauty) * (h.c.joy ? 1.25 : 1), 0) - units * UNIT_UPKEEP - signs.length * NEON_UPKEEP;
+  const units = plants.reduce((s, p) => s + p.cap - p.left, 0);
+  rate = META_MUL() * (inc + houses.reduce((s, h) => s + h.c.pop * RENT * (1 + 0.25 * info[h.i].beauty) * (h.c.joy ? 1.25 : 1), 0)) - units * UNIT_UPKEEP - signs.length * NEON_UPKEEP;
   for (const p of plants) info[p.i].left = p.left;
   // reach maps for drawing
   cov = {};
@@ -251,7 +355,7 @@ function tick(dt) {
     const tgt = houseTarget(h);
     h.c.pop = h.c.pop < tgt ? Math.min(tgt, h.c.pop + dt * (1 + tgt * 0.08)) : Math.max(tgt, h.c.pop - dt * 0.8);
     if (f.grow && h.c.pop >= capOf(h, h.c.lv) - 0.01) { // full and allowed: grows a floor
-      h.c.lv++; lvlFlash.push({ x: h.x, y: h.y, t: 0 }); sfx('grow');
+      h.c.lv++; lvlFlash.push({ x: h.x, y: h.y, t: 0 }); sfx('grow'); if (h.c.lv === 3) bump('towers');
       tip(h.c.lv === 2 ? 'A neon block went up! The sign made the street popular.' : 'A tower! The station brings people from all over the city.');
     }
   }
@@ -265,18 +369,20 @@ function tick(dt) {
   if (S.nt.m >= NIGHT_MIN) dawn();
   nightLife(dt);
   const pop = totalPop();
+  if (pop > cnt('pop')) best('pop', pop);
+  if (!cnt('hashigo3') && info.some(f => f.pals && f.pals.length >= 3)) bump('hashigo3');
   for (const st of SKY_STEPS) if (pop >= st.pop && !S.tips['sky_' + st.k]) { S.tips['sky_' + st.k] = 1; tip(st.t, 6); sfx('grow'); }
   const rk = rankOf(pop); if (S.tips.rank !== rk) { if (S.tips.rank) { tip('Your district is now a ' + rk + '!', 6); sfx('goal'); } S.tips.rank = rk; }
   checkGoal();
 }
 function dawn() {
   const n = S.nt, pct = Math.min(0.3, 0.1 + 0.05 * n.rush), bonus = Math.max(20, n.e * pct);
-  S.money += bonus; n.n++; sfx('dawn');
+  S.money += bonus; n.n++; sfx('dawn'); bump('dawns');
   let msg = 'Dawn! Night ' + n.n + ' made ' + yen(n.e) + '. Dawn bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%, more with every rush you serve)';
   if (S.fest && !S.fest.done) msg = 'The festival ended at ' + yen(n.e) + ' of ' + yen(S.fest.target) + '. Next festival in 3 nights. ' + msg;
   S.fest = null; if (S.ev) endEvent(true);
   if (n.n % 3 === 2) { // every third night is a festival
-    S.fest = { target: Math.max(250, Math.round(n.e * 1.4 / 10) * 10), done: false };
+    S.fest = { target: Math.max(250, Math.round(n.e * 1.4 * (1 - 0.1 * perk('fest')) / 10) * 10), done: false };
     msg = 'Tonight is a FESTIVAL! Alleys earn x1.5. Make ' + yen(S.fest.target) + ' before dawn for fireworks and a prize.';
   }
   tip(msg, 8);
@@ -312,7 +418,7 @@ function floatAt(x, y, txt, col) { floats.push({ x, y, txt, col, t: 0 }); }
 function nightLife(dt) {
   // festival: reach the target and the sky fills with fireworks
   if (S.fest && !S.fest.done && S.nt.e >= S.fest.target) {
-    S.fest.done = true; S.yagura++; const v = Math.round(S.fest.target * 0.5); S.money += v; sfx('goal'); newBtn = 'yagura';
+    S.fest.done = true; S.yagura++; bump('fests'); const v = Math.round(S.fest.target * 0.5 * (1 + 0.25 * perk('fest'))); S.money += v; sfx('goal'); newBtn = 'yagura';
     tip('Festival success! Fireworks over the district, +' + yen(v) + ', and you won a Festival Yagura to place for free.', 9); hud(true);
   }
   // one event a night, at a random hour (the first night's comes early so a new player sees one)
@@ -324,12 +430,12 @@ function nightLife(dt) {
     w.t -= dt; const c = at(w.x, w.y);
     if (!c || c.t !== 'house') { S.wishes.splice(S.wishes.indexOf(w), 1); continue; }
     if (wishMet(w)) {
-      S.wishes.splice(S.wishes.indexOf(w), 1); c.joy = 1; S.joys++;
-      const v = Math.max(60, Math.round(Math.max(1, rate) * 15)); S.money += v; floatAt(w.x, w.y, '♥ +' + yen(v), '#ff8ad0'); sfx('goal');
+      S.wishes.splice(S.wishes.indexOf(w), 1); c.joy = 1; S.joys++; bump('wishes');
+      const v = Math.round(Math.max(60, Math.max(1, rate) * 15) * (1 + 0.25 * perk('wish'))); S.money += v; floatAt(w.x, w.y, '♥ +' + yen(v), '#ff8ad0'); sfx('goal');
       tip('Wish granted! "' + wishText(w) + '" The residents thank you (+' + yen(v) + ') and happily pay 25% more rent.', 7);
     } else if (w.t <= 0) S.wishes.splice(S.wishes.indexOf(w), 1);
   }
-  if ((S.wishT -= dt) <= 0) { S.wishT = 30 + Math.random() * 20; if (S.wishes.length < 2) makeWish(); }
+  if ((S.wishT -= dt) <= 0) { S.wishT = 30 + Math.random() * 20; if (S.wishes.length < 2 + perk('wish')) makeWish(); }
   if (fwT > 0 || (S.fest && S.fest.done)) { if ((fwT -= dt) <= 0) { fwT = 0.5 + Math.random() * 0.8; burst(); } }
 }
 function startEvent(force) {
@@ -348,8 +454,9 @@ function endEvent(quiet, won) {
   if (e.k === 'vip') tip('The celebrity slipped away without being noticed.', 6);
   if (e.k === 'rain') tip('The rain eased off.', 4);
 }
-function fixBlackout() { const v = Math.max(50, Math.round(Math.max(1, rate) * 10)); S.money += v; floatAt(S.ev.x, S.ev.y, '⚡ +' + yen(v), '#2ff3ff'); sfx('grow'); tip('Fixed! The lights are back on (+' + yen(v) + ').', 5); endEvent(false, true); }
+function fixBlackout() { bump('fixes'); const v = Math.max(50, Math.round(Math.max(1, rate) * 10)); S.money += v; floatAt(S.ev.x, S.ev.y, '⚡ +' + yen(v), '#2ff3ff'); sfx('grow'); tip('Fixed! The lights are back on (+' + yen(v) + ').', 5); endEvent(false, true); }
 function catchVip() {
+  bump('vips');
   const v = Math.max(200, Math.round(Math.max(1, rate) * 30)); S.money += v; sfx('goal');
   const w = walkers.find(w => w.vip), al = tiles.filter(o => o.c.t === 'yatai' && info[o.i].road).sort((a, b) => dist(a, w) - dist(b, w))[0];
   if (al) al.c.famous = S.nt.n + 1;
@@ -405,7 +512,7 @@ function place(x, y, drag) {
   if (tool === 'station' && S.grid.some(o => o.t === 'station')) { tip('One station per district.'); return; }
   if (tool === 'yagura') { if (S.yagura < 1) { tip('Win a festival to get a Festival Yagura.'); return; } S.yagura--; Object.assign(c, { t: 'yagura', pop: 0, lv: 1 }); sfx('build'); solve(); explain(x, y); if (S.yagura < 1) tool = 'look'; save(); hud(); return; }
   const cost = costOf(tool); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
-  S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 });
+  S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 }); if (!cnt('built_' + tool)) bump('built_' + tool);
   if (tool === 'yatai') { // a new alley prefers a dish its neighbours don't sell, so hashigo pairs come naturally
     const near = tiles.filter(o => o.c.t === 'yatai' && dist(o, { x, y }) <= FOOD_R).map(o => o.c.dish);
     const pool = DISHES.filter(d => !near.includes(d));
@@ -437,6 +544,9 @@ function explain(x, y) {
   else if (c.t === 'office' && !f.power) tip('The office is dark: it needs 3 units of power within 3 squares.');
   else if (c.t === 'arcade') tip('Arcade open: earns from residents within 3 squares, and yatai alleys within 2 get +20%.');
   else if (c.t === 'office') tip('Office tower open: earns from residents within 3 squares (up to 250).');
+  else if (NEWK[c.t] && NEWK[c.t].pow && !f.road && c.t !== 'holo') tip('It needs a road next to it.');
+  else if (NEWK[c.t] && NEWK[c.t].pow && !f.power) tip('It is dark: it needs power within 3 squares (or 4 from a substation).');
+  else if (HELP[c.t]) tip(HELP[c.t]);
 }
 function describe(x, y) {
   const i = y * N + x, f = info[i], c = at(x, y);
@@ -449,7 +559,11 @@ function describe(x, y) {
     tip([f.beauty >= 2 ? 'Machiya' : 'Walk-up', 'Neon block', 'Tower'][c.lv - 1] + ': ' + Math.floor(c.pop) + ' / ' + capOf({ i }, Math.min(c.lv, f.allow)) + ' residents.' + (miss.length ? ' Missing ' + miss.join(' and ') + '.' : next) + extra, 7);
   } else if (c.t === 'power') tip('Power plant: ' + (f.left != null ? f.left : POWER_CAP) + ' of ' + POWER_CAP + ' units free. Walk-ups use 1, neon blocks 2, towers 3. Each unit in use costs ¥' + UNIT_UPKEEP + '/sec.', 7);
   else if (c.t === 'neon') tip(f.power ? 'The ' + c.word + ' sign is lit.' : 'The sign is dark: no power within 3 squares.', 7);
-  else if ((c.t === 'arcade' || c.t === 'office') && f.power) tip(B[c.t].name + ': ' + Math.floor(f.res || 0) + ' residents within 3 squares, earning ' + yen(f.earn || 0) + ' / sec.', 7);
+  else if (c.t === 'substation') tip('Substation: ' + (f.left != null ? f.left : SUB_CAP) + ' of ' + SUB_CAP + ' units free, within 4 squares.', 7);
+  else if (c.t === 'konbini' && f.power && f.road) tip('Konbini feeds ' + Math.floor(f.served || 0) + ' / ' + KONBINI_CAP + ' residents next to it who have no alley, earning ' + yen((f.served || 0) * YATAI_PAY * 0.6) + ' / sec.', 7);
+  else if (c.t === 'catcafe' && f.road) tip('Cat Café: homes within 2 are nicer, and ' + Math.floor(f.res || 0) + ' neighbours drop in (' + yen(f.earn || 0) + ' / sec).', 7);
+  else if (c.t === 'capsule' && f.power) tip('Capsule Hotel: ' + yen(f.earn || 0) + ' / sec. Near a station, travellers who miss the last train pay much more.', 7);
+  else if ((c.t === 'arcade' || c.t === 'office' || c.t === 'karaoke') && f.power) tip(B[c.t].name + ': ' + Math.floor(f.res || 0) + ' residents within 3 squares, earning ' + yen(f.earn || 0) + ' / sec.', 7);
   else if (c.t === 'yatai' && f.road) {
     const parts = [DISH_NAME[c.dish] + ' alley feeds ' + Math.floor(f.served || 0) + ' / ' + FOOD_CAP];
     if (f.arcade) parts.push('arcade crowd +20%');
@@ -745,6 +859,19 @@ function drawTile(x, y, t) {
     for (const [ox2, oy2, r] of [[0, -1.1, 0.32], [-0.22, -0.85, 0.24], [0.22, -0.85, 0.24]]) { ctx.fillStyle = 'rgba(255,158,200,0.85)'; ctx.beginPath(); ctx.arc(cx + ox2 * tw * 0.5, cy + oy2 * th, r * tw * 0.5, 0, 7); ctx.fill(); }
     const gg = ctx.createRadialGradient(cx, cy - th * 0.9, 1, cx, cy - th * 0.9, tw * 0.45); gg.addColorStop(0, 'rgba(255,180,220,0.25)'); gg.addColorStop(1, 'rgba(255,180,220,0)'); ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(cx, cy - th * 0.9, tw * 0.45, 0, 7); ctx.fill();
     for (let q = 0; q < 3; q++) { const u = (t * 0.25 + q / 3 + sd / 97) % 1; ctx.fillStyle = 'rgba(255,190,220,' + (1 - u) + ')'; ctx.fillRect(cx + Math.sin(u * 6 + q) * tw * 0.3, cy - th * 1.1 + u * th * 1.2, 2, 2); }
+    return;
+  }
+  const NK = NEWK[c.t];
+  if (NK) {
+    const im = artFor(c.t, 0), dark = NK.pow && !f.power;
+    if (!dark) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, NK.glow);
+    let top, cx0;
+    if (im) { const a = drawArt(im, x, y, NK.w, 2, dark ? 0.55 : 0); top = a.top; cx0 = a.cx; }
+    else { const b = box(x, y, th * NK.h, 0.16, NK.c[0], NK.c[1], NK.c[2], dark ? null : NK.edge); faceText(b, NK.g, dark ? 'rgba(150,130,180,0.6)' : NK.edge, t); top = b.T[1]; cx0 = b.T[0]; }
+    if (c.t === 'holo' && !dark) { const hue = (t * 40 + sd * 30) % 360; ctx.fillStyle = 'hsla(' + hue + ',95%,65%,0.16)'; ctx.beginPath(); ctx.ellipse(cx0, top + tw * 0.25, tw * 0.3, tw * 0.18, 0, 0, 7); ctx.fill(); }
+    if (c.t === 'karaoke' && !dark && S.nt.m >= LT0 && Math.sin(t * 4 + sd) > 0) { ctx.fillStyle = '#ff5ad1'; ctx.font = '900 ' + Math.round(tw * 0.16) + 'px system-ui'; ctx.textAlign = 'center'; ctx.fillText('♪', cx0 + tw * 0.22, top + 6 - (t * 20 % 14)); }
+    if (c.t === 'substation' && Math.sin(t * 6 + sd) > 0.6) glowDot(cx0 + (sd % 3 - 1) * tw * 0.1, top + 8, 2.5, '#2ff3ff', 14);
+    if (!f.road && c.t !== 'pagoda' && c.t !== 'holo' && c.t !== 'substation') warn(cx0, top + 4, 'ROAD', x, y); else if (dark) warn(cx0, top + 4, 'POWER', x, y);
     return;
   }
   const SP = { shrine: [0.95, 'rgba(255,90,90,0.22)'], sento: [0.95, 'rgba(120,200,255,0.22)'], arcade: [0.92, 'rgba(190,120,255,0.3)'], office: [0.86, 'rgba(47,243,255,0.22)'], station: [1.15, 'rgba(255,211,90,0.25)'] }[c.t];
@@ -1055,6 +1182,29 @@ function openRush(x, y) {
   $('rushGo').textContent = 'Start the rush'; $('rushGo').classList.remove('hidden'); $('rushNo').classList.remove('hidden');
   $('rush').classList.remove('hidden'); setInert(true); $('rushGo').focus();
 }
+// ---------- The Notebook panel ----------
+let moveArm = false;
+function openBook() { moveArm = false; renderBook(); $('book').classList.remove('hidden'); setInert(true); $('bookClose').focus(); }
+function closeBook() { $('book').classList.add('hidden'); setInert(false); hud(true); }
+function renderBook() {
+  const st = stars();
+  $('bookHead').innerHTML = '<b>' + districtName() + '</b> · district ' + M.district + '<br>★ ' + st + ' / ' + maxStars + ' (income +' + st + '%) · <span class="lan">🏮 ' + M.lanterns + ' Legend Lanterns</span>';
+  $('bookNotes').innerHTML = NOTES.map(n => '<li class="' + (M.got[n[0]] ? 'got' : '') + '"><span class="st">' + '★'.repeat(n[4]) + '</span><b>' + n[1] + '</b><small>' + n[2] + '</small></li>').join('');
+  $('bookPerks').innerHTML = PERKS.map(([k, name, what, max, price]) => { const l = perk(k), c = price(l), full = l >= max; return '<li><b>' + name + ' <span class="lv">' + l + '/' + max + '</span></b><small>' + what + '</small><button data-p="' + k + '"' + (full || M.lanterns < c ? ' disabled' : '') + '>' + (full ? 'Max' : 'Buy 🏮' + c) + '</button></li>'; }).join('');
+  const mv = $('bookMove');
+  mv.disabled = !canMove();
+  mv.textContent = !canMove() ? 'Move to a new district (needs 450 residents, now ' + totalPop() + ')' : moveArm ? 'Tap again to move: this district stays behind, you get 🏮' + lanternsFor() : 'Move to a new district: earn 🏮' + lanternsFor() + ' Legend Lanterns';
+}
+$('btnBook').addEventListener('click', openBook);
+$('bookClose').addEventListener('click', closeBook);
+$('bookPerks').addEventListener('click', e => {
+  const b = e.target.closest('button[data-p]'); if (!b || b.disabled) return;
+  const p = PERKS.find(p => p[0] === b.dataset.p), l = perk(p[0]), c = p[4](l);
+  if (l >= p[3] || M.lanterns < c) return;
+  M.lanterns -= c; M.perks[p[0]] = l + 1; saveMeta(); solve(); sfx('goal'); renderBook();
+});
+$('bookMove').addEventListener('click', () => { if (!canMove()) return; if (!moveArm) { moveArm = true; renderBook(); return; } closeBook(); moveDistrict(); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('book').classList.contains('hidden')) closeBook(); });
 function setInert(on) { for (const id of ['tools', 'hud', 'city']) { const el = $(id); if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); } }
 function closeRush() { if (RUSH.on) return; $('rush').classList.add('hidden'); setInert(false); hud(true); }
 function startRush() {
@@ -1091,7 +1241,7 @@ function endRush() {
   const c = at(RUSH.alley.x, RUSH.alley.y), n = RUSH.served, famous = n >= 10;
   c.rushN = S.nt.n + 1; if (famous) c.famous = S.nt.n + 1;
   const pay = Math.round(Math.max(30, Math.max(1, rate) * Math.min(n, 20) * RUSH.crowd) * (S.ev && S.ev.k === 'rain' ? 2 : 1)); // at most about the 20 seconds you spent, times the crowd (double in a downpour)
-  S.money += pay; S.rushes++; S.nt.rush++; S.best = Math.max(S.best, n); save(); sfx(famous ? 'goal' : 'build');
+  S.money += pay; S.rushes++; S.nt.rush++; S.best = Math.max(S.best, n); bump('rushes'); best('rushBest', n); save(); sfx(famous ? 'goal' : 'build');
   document.querySelectorAll('#rushStalls button').forEach(b => { b.disabled = true; });
   $('rushHelp').innerHTML = 'Served <b>' + n + '</b> (best ' + S.best + ') · tips <b>+' + yen(pay) + '</b>' + (famous ? ' · the alley is <b>famous x2</b> until dawn!' : ' · serve 10 to make it famous.');
   $('rushGo').textContent = 'Back to the district'; $('rushGo').classList.remove('hidden'); $('rushGo').focus();
@@ -1147,6 +1297,8 @@ function hud(force) {
     if (force && t === newBtn) { b.classList.add('new'); setTimeout(() => b.classList.remove('new'), 3500); }
   });
   $('btnMute').textContent = muted ? 'Sound off' : 'Sound on';
+  $('btnBook').textContent = '📖 ' + stars() + '★' + (canMove() ? ' · Move!' : '');
+  if (canMove() && !S.tips.move) { S.tips.move = 1; tip('Your district is famous! Open the Notebook to move to a new district and earn Legend Lanterns (perks that last forever).', 9); }
   if (force) { newBtn = null; layout(); }
 }
 
@@ -1166,8 +1318,15 @@ const HELP = {
   office: 'An office tower earns from up to 250 residents within 3 squares. Uses 3 power.',
   bull: 'Remove gives half the price back. Drag to remove several.',
   yagura: 'Festival Yagura (free, won at a festival): homes within 2 are very pleasant and alleys within 2 earn +25%.',
+  konbini: 'A konbini feeds up to 16 residents next to it that no alley reaches. Uses 1 power.',
+  catcafe: 'A cat café makes homes within 2 nicer (rent up) and earns a little from neighbours.',
+  substation: 'A substation feeds 16 units of power within 4 squares.',
+  karaoke: 'A karaoke tower earns from residents within 3 squares, double after the last train. Uses 2 power.',
+  holo: 'A holo billboard is a big neon sign: housing within 3 squares can grow. Uses 2 power.',
+  capsule: 'A capsule hotel earns a little, and a lot within 3 of a station after the last train. Uses 2 power.',
+  pagoda: 'A pagoda makes homes within 3 very pleasant and alleys within 3 earn +20%.',
 };
-const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1, park: 1, sento: 1, arcade: 1, shrine: 1, office: 1 };
+const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1, park: 1, sento: 1, arcade: 1, shrine: 1, office: 1, konbini: 1, catcafe: 1, substation: 1, karaoke: 1, holo: 1, capsule: 1, pagoda: 1 };
 document.querySelectorAll('#tools button').forEach(b => b.addEventListener('click', () => {
   tool = b.dataset.t; pending = null;
   if (!S.tips[tool]) { S.tips[tool] = 1; tip(HELP[tool], 7); }
@@ -1232,6 +1391,7 @@ function frame(now) {
   if ((hudT += dt) > 0.2) { hudT = 0; hud(); }
   if ((saveT += dt) > 5) { saveT = 0; save(); }
   if (tipT > 0 && (tipT -= dt) <= 0) $('tip').classList.remove('on');
+  if (noteQ.length && !$('note').classList.contains('on')) { const n = noteQ.shift(); $('note').innerHTML = '📖 Notebook page: <b>' + n[1] + '</b> ' + '★'.repeat(n[4]) + '<small>' + n[2] + ' · income +' + n[4] + '%</small>'; $('note').classList.add('on'); setTimeout(() => $('note').classList.remove('on'), 3200); }
   draw(now / 1000, dt);
   requestAnimationFrame(frame);
 }

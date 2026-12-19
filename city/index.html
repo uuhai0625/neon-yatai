@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Neon City (prototype)</title>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <canvas id="city" aria-label="Rainy neon district seen from above. Pick a building below, then tap a square to build."></canvas>
@@ -22,9 +22,11 @@
   <button id="btnZin" aria-label="Zoom in">+</button>
   <button id="btnZout" aria-label="Zoom out">&minus;</button>
   <button id="btnMute" aria-label="Sound on or off">Sound on</button>
+  <button id="btnBook" aria-label="Night Notebook: pages, perks and moving to a new district">📖</button>
 </div>
 
 <div id="tip" role="status"></div>
+<div id="note" role="status"></div>
 
 <nav id="tools" aria-label="Build tools">
   <button data-t="look" aria-label="Look: see what a building needs, move and zoom"><b>Look</b><small>move &amp; info</small></button>
@@ -39,6 +41,13 @@
   <button data-t="station"><b>Station</b><small></small></button>
   <button data-t="shrine"><b>Shrine</b><small></small></button>
   <button data-t="office"><b>Office</b><small></small></button>
+ <button data-t="konbini"><b>Konbini</b><small></small></button>
+  <button data-t="catcafe"><b>Cat Café</b><small></small></button>
+  <button data-t="substation"><b>Substation</b><small></small></button>
+  <button data-t="karaoke"><b>Karaoke</b><small></small></button>
+  <button data-t="holo"><b>Holo</b><small></small></button>
+  <button data-t="capsule"><b>Capsule</b><small></small></button>
+  <button data-t="pagoda"><b>Pagoda</b><small></small></button>
   <button data-t="yagura" class="hidden" aria-label="Festival Yagura, free, won at a festival"><b>Yagura</b><small></small></button>
   <button data-t="bull"><b>Remove</b><small>half back</small></button>
 </nav>
@@ -55,6 +64,18 @@
   </div>
 </div>
 
-<script src="city.js?v=9"></script>
+<div id="book" class="hidden" role="dialog" aria-modal="true" aria-labelledby="bookTitle">
+  <div class="rbox bbox">
+    <div class="rtop"><b id="bookTitle">Night Notebook</b><button id="bookClose" class="x" aria-label="Close">✕</button></div>
+    <p id="bookHead"></p>
+    <h3>Pages (each ★ = +1% income in every district)</h3>
+    <ul id="bookNotes"></ul>
+    <h3>Perks (bought with Legend Lanterns, kept forever)</h3>
+    <ul id="bookPerks"></ul>
+    <button id="bookMove" class="go"></button>
+  </div>
+</div>
+
+<script src="city.js?v=10"></script>
 </body>
 </html>
