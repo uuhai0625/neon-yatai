@@ -1,106 +1,265 @@
 'use strict';
-// Neon City prototype: place roads, housing, power and yatai alleys on a rainy 8x8 district.
-// The fun to test: where you put things decides who can live there.
-const N = 8, SAVE_KEY = 'neoncity_proto_v1';
+// Neon City: build a rainy wa-cyberpunk district for one night at a time.
+// Where you place things decides who can live there; yatai alleys feed people, and each alley has a rush you can serve yourself.
+const N = 10, SAVE_KEY = 'neoncity_proto_v3' + (new URLSearchParams(location.search).get('slot') || '').replace(/\W/g, '').slice(0, 12); // ?slot=x keeps a separate save (for testing)
 const B = {
-  road:  { cost: 10,  name: 'Road' },
-  house: { cost: 100, name: 'Housing' },
-  power: { cost: 250, name: 'Power' },
-  yatai: { cost: 200, name: 'Yatai Alley' },
+  road:    { cost: 10,   name: 'Road' },
+  house:   { cost: 100,  name: 'Housing' },
+  power:   { cost: 300,  name: 'Power' },
+  yatai:   { cost: 250,  name: 'Yatai Alley' },
+  neon:    { cost: 700,  name: 'Neon Sign' },
+  station: { cost: 2500, name: 'Station' },
 };
-const POWER_R = 3, POWER_CAP = 5, FOOD_R = 2, FOOD_CAP = 36, HOUSE_MAX = 12;
-const YATAI_PAY = 0.5, RENT = 0.05, POWER_UPKEEP = 1.2;
+const DISHES = ['ramen', 'yakitori', 'oden', 'takoyaki', 'gyoza', 'taiyaki', 'kakigori', 'tea'];
+const DISH_NAME = { ramen: 'Ramen', yakitori: 'Yakitori', oden: 'Oden', takoyaki: 'Takoyaki', gyoza: 'Gyoza', taiyaki: 'Taiyaki', kakigori: 'Kakigori', tea: 'Matcha' };
+const NEON_WORDS = ['食', '酒', '夜', '電', '麺', '湯', '宿', '福'];
+const POWER_R = 3, POWER_CAP = 6, FOOD_R = 2, FOOD_CAP = 40, HYPE_R = 2, STATION_R = 3;
+const CAPS = [0, 8, 20, 40]; // residents per housing level: 1 = walk-up, 2 = neon block (needs a sign), 3 = tower (sign + station)
+const YATAI_PAY = 0.2, RENT = 0.02, UNIT_UPKEEP = 0.3, NEON_UPKEEP = 0.3; // a plant only costs for the units it actually sends out
+const COST_GROW = 1.07; // each extra building of the same kind costs 7% more (roads excepted)
+const NIGHT_SEC = 360, NIGHT_MIN = 660, LT0 = 330, LT1 = 390; // 18:00 -> 05:00 in 6 minutes; last train 23:30-0:30
 const GOALS = [
-  { pop: 10,  r: 150, t: 'Reach 10 residents' },
-  { pop: 30,  r: 300, t: 'Reach 30 residents' },
-  { pop: 60,  r: 600, t: 'Reach 60 residents' },
-  { pop: 120, r: 1200, t: 'Reach 120 residents' },
-  { pop: 200, r: 2500, t: 'Reach 200 residents' },
-  { pop: 300, r: 5000, t: 'Reach 300 residents' },
+  { pop: 20,  r: 200,   t: 'Reach 20 residents' },
+  { rush: 1,  r: 300,   t: 'Tap a yatai alley and serve its rush' },
+  { pop: 40,  r: 400,   t: 'Reach 40 residents', unlock: 'neon' },
+  { lvl: 2,   r: 600,   t: 'Grow a neon block (full housing near a lit sign)' },
+  { pop: 80,  r: 800,   t: 'Reach 80 residents' },
+  { pop: 120, r: 1500,  t: 'Reach 120 residents', unlock: 'station' },
+  { lvl: 3,   r: 2500,  t: 'Raise a tower (neon + station nearby)' },
+  { dawn: 1,  r: 2000,  t: 'Keep the district open until dawn' },
+  { pop: 250, r: 4000,  t: 'Reach 250 residents' },
+  { pop: 400, r: 8000,  t: 'Reach 400 residents' },
+  { pop: 600, r: 15000, t: 'Reach 600 residents' },
+  { pop: 800, r: 30000, t: 'Reach 800 residents' },
 ];
+const goalReward = g => Math.max(g.r, Math.round(Math.max(0, rate) * 45)); // rewards keep up with a growing city
 const $ = id => document.getElementById(id);
 const cv = $('city'), ctx = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, tw = 64, th = 32, ox = 0, oy = 0;
-let tool = 'road', hover = null, painting = false, lastPaint = '';
+let tool = 'house', hover = null, painting = false, lastPaint = null, pending = null;
+const cam = { z: 1, x: 0, y: 0 };
 
-function fresh() { return { money: 800, goal: 0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0 })), tips: {} }; }
-function load() { try { const d = JSON.parse(localStorage.getItem(SAVE_KEY)); if (d && d.grid && d.grid.length === N * N) return Object.assign(fresh(), d); } catch (e) {} return null; }
+// ---------- Art ----------
+const IMG = {};
+for (const d of DISHES) { IMG['stall_' + d] = new Image(); IMG['stall_' + d].src = 'assets/stall_' + d + '.webp'; IMG['icon_' + d] = new Image(); IMG['icon_' + d].src = 'assets/icon_' + d + '.webp'; }
+for (const k of ['cust_a', 'cust_b']) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.webp'; }
+const ok = im => im && im.complete && im.naturalWidth > 0;
+
+// ---------- State ----------
+function fresh() {
+  const s = { money: 500, goal: 0, grid: Array.from({ length: N * N }, () => ({ t: null, pop: 0, lv: 1 })), tips: {}, unlocked: { look: 1, road: 1, house: 1, power: 1, yatai: 1 },
+    nt: { m: 0, n: 0, e: 0, rush: 0 }, rushes: 0, best: 0 };
+  // a first street is already open, so the district is alive within seconds
+  const put = (t, x, y, extra) => Object.assign(s.grid[y * N + x], { t }, extra || {});
+  for (let x = 1; x <= 7; x++) put('road', x, 5);
+  put('yatai', 3, 4, { dish: 'ramen' }); put('house', 2, 4, { pop: 4 }); put('house', 4, 4, { pop: 4 }); put('power', 3, 6);
+  return s;
+}
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!d || !Array.isArray(d.grid) || d.grid.length !== N * N) return null;
+    const f = fresh(), s = Object.assign(f, d);
+    s.nt = Object.assign(fresh().nt, d.nt || {});
+    s.unlocked = Object.assign(fresh().unlocked, d.unlocked || {});
+    s.tips = d.tips && typeof d.tips === 'object' ? d.tips : {};
+    s.grid = d.grid.map(c => { const o = Object.assign({ t: null, pop: 0, lv: 1 }, c || {}); if (!B[o.t]) o.t = null; o.pop = Number.isFinite(o.pop) ? o.pop : 0; o.lv = [1, 2, 3].includes(o.lv) ? o.lv : 1; return o; });
+    for (const k of ['money', 'goal', 'rushes', 'best']) if (!Number.isFinite(s[k])) s[k] = f[k];
+    for (const k of ['m', 'n', 'e', 'rush']) if (!Number.isFinite(s.nt[k])) s.nt[k] = 0;
+    return s;
+  } catch (e) { return null; }
+}
 let S = load() || fresh();
 const save = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} };
+const count = t => S.grid.reduce((n, c) => n + (c.t === t ? 1 : 0), 0);
+const costOf = t => t === 'road' ? B.road.cost : Math.round(B[t].cost * Math.pow(COST_GROW, count(t)));
 const at = (x, y) => (x < 0 || y < 0 || x >= N || y >= N ? null : S.grid[y * N + x]);
 const dist = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); // square reach, easy to read on a grid
 const yen = v => '¥' + (v >= 1e6 ? (v / 1e6).toFixed(2) + 'M' : v >= 1e4 ? (v / 1e3).toFixed(1) + 'K' : v < 10 && v % 1 ? v.toFixed(1) : Math.floor(v).toLocaleString('en-US'));
+const lastTrain = () => S.nt.m >= LT0 && S.nt.m < LT1;
+const clockStr = () => { const t = 18 * 60 + Math.floor(S.nt.m); return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 
 // ---------- Simulation ----------
-let info = []; // per tile: { road, power, food }
-let rate = 0;
+let info = [], rate = 0, tiles = [];
 function roadNext(x, y) { return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { const c = at(x + dx, y + dy); return c && c.t === 'road'; }); }
 function solve() {
-  const tiles = S.grid.map((c, i) => ({ c, x: i % N, y: Math.floor(i / N), i }));
-  info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false }));
+  tiles = S.grid.map((c, i) => ({ c, x: i % N, y: Math.floor(i / N), i }));
+  info = tiles.map(({ x, y }) => ({ road: roadNext(x, y), power: false, food: false, hype: false, station: false, allow: 1, alley: null, grow: false }));
+  const plants = tiles.filter(o => o.c.t === 'power').map(o => ({ ...o, left: POWER_CAP }));
+  const nearPlant = o => plants.filter(p => dist(p, o) <= POWER_R).sort((a, b) => dist(a, o) - dist(b, o));
+  const usePower = (o, units) => { const p = nearPlant(o).find(p => p.left >= units); if (p) { p.left -= units; return true; } return false; };
+  // signs light up first: an unlit sign brings nobody
+  const signs = tiles.filter(o => o.c.t === 'neon');
+  for (const s of signs) info[s.i].power = usePower(s, 1);
+  const station = tiles.find(o => o.c.t === 'station' && info[o.i].road);
   const houses = tiles.filter(o => o.c.t === 'house');
-  // power: each plant lights its nearest houses, up to its capacity
-  const plants = tiles.filter(o => o.c.t === 'power').map(o => Object.assign(o, { left: POWER_CAP }));
-  for (const h of houses.slice().sort((a, b) => a.i - b.i)) {
-    const p = plants.filter(p => p.left > 0 && dist(p, h) <= POWER_R).sort((a, b) => dist(a, h) - dist(b, h))[0];
-    if (p) { p.left--; info[h.i].power = true; }
+  for (const h of houses) {
+    const f = info[h.i];
+    f.hype = signs.some(s => info[s.i].power && dist(s, h) <= HYPE_R);
+    f.station = !!station && dist(station, h) <= STATION_R;
+    f.allow = f.hype ? (f.station ? 3 : 2) : 1;
   }
-  // food: a yatai alley on a road feeds the residents around it, up to its capacity
-  const alleys = tiles.filter(o => o.c.t === 'yatai' && info[o.i].road).map(o => Object.assign(o, { left: FOOD_CAP, served: 0 }));
+  // homes closest to a plant are served first, so it is easy to see who loses power
+  const pd = h => { const p = nearPlant(h)[0]; return p ? dist(p, h) : 99; };
+  for (const h of houses.slice().sort((a, b) => pd(a) - pd(b) || a.i - b.i)) info[h.i].power = usePower(h, Math.min(h.c.lv, info[h.i].allow));
+  const alleys = tiles.filter(o => o.c.t === 'yatai' && info[o.i].road).map(o => ({ ...o, left: FOOD_CAP, served: 0 }));
   for (const h of houses) {
     const need = Math.max(1, h.c.pop);
     const a = alleys.filter(a => a.left >= need && dist(a, h) <= FOOD_R).sort((p, q) => dist(p, h) - dist(q, h))[0];
-    if (a) { a.left -= need; a.served += h.c.pop; info[h.i].food = true; }
+    if (a) { a.left -= need; a.served += h.c.pop; info[h.i].food = true; info[h.i].alley = a; }
   }
-  rate = alleys.reduce((s, a) => s + a.served * YATAI_PAY, 0) + houses.reduce((s, h) => s + h.c.pop * RENT, 0) - plants.length * POWER_UPKEEP;
+  // a home only grows a floor if its plant and alley have room for the extra people
+  for (const h of houses) {
+    const f = info[h.i]; if (!f.power || !f.food || h.c.lv >= f.allow) continue;
+    f.grow = nearPlant(h).some(p => p.left >= 1) && f.alley.left >= CAPS[h.c.lv + 1] - CAPS[h.c.lv];
+  }
+  const lt = lastTrain();
+  let inc = 0;
+  for (const a of alleys) {
+    const f = info[a.i];
+    // hashigo: different dishes within 2 squares share customers who hop between them; the same dish splits them
+    let mix = 1; f.pals = []; f.rivals = [];
+    for (const o of alleys) if (o !== a && dist(o, a) <= FOOD_R) { if (o.c.dish === a.c.dish) { mix *= 0.75; f.rivals.push(o.c.dish); } else { mix *= 1.15; f.pals.push(o.c.dish); } }
+    f.mix = Math.max(0.5, Math.min(1.6, mix));
+    f.served = a.served; f.left = a.left;
+    f.train = lt && !!station && dist(station, a) <= STATION_R;
+    f.boost = (a.c.famous === S.nt.n + 1 ? 2 : 1) * (f.train ? 3 : 1) * f.mix;
+    inc += a.served * YATAI_PAY * f.boost;
+  }
+  const units = plants.reduce((s, p) => s + POWER_CAP - p.left, 0);
+  rate = inc + houses.reduce((s, h) => s + h.c.pop * RENT, 0) - units * UNIT_UPKEEP - signs.length * NEON_UPKEEP;
+  for (const p of plants) info[p.i].left = p.left;
   return houses;
 }
-function houseTarget(i) {
-  const f = info[i]; if (!f || !f.road) return 0;
-  return (f.power ? 1 : 0) + (f.food ? 1 : 0) === 2 ? HOUSE_MAX : f.power || f.food ? 3 : 1;
+function houseTarget(h) {
+  const f = info[h.i]; if (!f || !f.road) return 0;
+  if (f.power && f.food) return CAPS[Math.min(h.c.lv, f.allow)];
+  return f.power || f.food ? 3 : 0;
 }
+let lvlFlash = [], brokeT = 0;
 function tick(dt) {
   const houses = solve();
   for (const h of houses) {
-    const tgt = houseTarget(h.i);
-    h.c.pop = h.c.pop < tgt ? Math.min(tgt, h.c.pop + dt * 1.2) : Math.max(tgt, h.c.pop - dt * 0.6);
+    const f = info[h.i];
+    if (h.c.lv > f.allow) h.c.lv = f.allow;
+    // a home that lost power or food shrinks back a floor once its people have left
+    if (h.c.lv > 1 && (!f.power || !f.food) && h.c.pop <= CAPS[h.c.lv - 1]) h.c.lv--;
+    const tgt = houseTarget(h);
+    h.c.pop = h.c.pop < tgt ? Math.min(tgt, h.c.pop + dt * (1 + tgt * 0.08)) : Math.max(tgt, h.c.pop - dt * 0.8);
+    if (f.grow && h.c.pop >= CAPS[h.c.lv] - 0.01) { // full and allowed: grows a floor
+      h.c.lv++; lvlFlash.push({ x: h.x, y: h.y, t: 0 }); sfx('grow');
+      tip(h.c.lv === 2 ? 'A neon block went up! The sign made the street popular.' : 'A tower! The station brings people from all over the city.');
+    }
   }
-  S.money = Math.max(0, S.money + rate * dt);
-  const g = GOALS[S.goal];
-  if (g && totalPop() >= g.pop) { S.money += g.r; S.goal++; tip('Goal done! +' + yen(g.r) + (GOALS[S.goal] ? '' : ' — the district is full of life')); }
+  const earned = rate * dt;
+  S.money = Math.max(0, S.money + earned);
+  if (earned > 0) S.nt.e += earned;
+  // stuck with no money and money going out: point at the way out
+  if (S.money < 10 && rate <= 0) { if ((brokeT += dt) > 4) { brokeT = -20; tip('Out of money and losing more. Remove something (half back), or add housing next to an alley.'); } } else brokeT = 0;
+  const was = S.nt.m; S.nt.m += dt * NIGHT_MIN / NIGHT_SEC;
+  if (was < LT0 && S.nt.m >= LT0) { sfx('train'); tip(S.grid.some(c => c.t === 'station') ? 'Last train! Alleys near the station earn x3 until 0:30.' : 'Last train hour. A station would send this crowd to your alleys.'); }
+  if (S.nt.m >= NIGHT_MIN) dawn();
+  checkGoal();
+}
+function dawn() {
+  const n = S.nt, pct = Math.min(0.3, 0.1 + 0.05 * n.rush), bonus = Math.max(20, n.e * pct);
+  S.money += bonus; n.n++; sfx('dawn');
+  tip('Dawn! Night ' + n.n + ' made ' + yen(n.e) + '. Dawn bonus +' + yen(bonus) + ' (' + Math.round(pct * 100) + '%, more with every rush you serve)', 6);
+  n.m = 0; n.e = 0; n.rush = 0; save();
 }
 const totalPop = () => S.grid.reduce((s, c) => s + (c.t === 'house' ? Math.floor(c.pop) : 0), 0);
+const maxLv = () => S.grid.reduce((m, c) => (c.t === 'house' ? Math.max(m, c.lv) : m), 0);
+function goalProg(g) {
+  if (g.pop) return [totalPop(), g.pop];
+  if (g.rush) return [S.rushes, g.rush];
+  if (g.lvl) return [maxLv() >= g.lvl ? 1 : 0, 1];
+  if (g.dawn) return [S.nt.n, g.dawn];
+  return [0, 1];
+}
+function checkGoal() {
+  const g = GOALS[S.goal]; if (!g) return;
+  const [a, b] = goalProg(g); if (a < b) return;
+  const r = goalReward(g);
+  S.money += r; S.goal++; sfx('goal');
+  let msg = 'Goal done! +' + yen(r);
+  if (g.unlock) { S.unlocked[g.unlock] = 1; msg += ' · New: ' + B[g.unlock].name + '!'; newBtn = g.unlock; }
+  tip(msg); save(); hud(true);
+}
 
 // ---------- Building ----------
-function place(x, y) {
+function place(x, y, drag) {
   const c = at(x, y); if (!c) return;
+  if (tool === 'look') { if (c.t === 'yatai') openRush(x, y); else if (c.t) describe(x, y); return; }
   if (tool === 'bull') {
     if (!c.t) return;
-    S.money += Math.floor(B[c.t].cost / 2); c.t = null; c.pop = 0; save(); return;
+    S.money += Math.floor(costOf(c.t) / COST_GROW / 2); Object.assign(c, { t: null, pop: 0, lv: 1 });
+    for (const k of ['dish', 'word', 'rushN', 'famous']) delete c[k];
+    sfx('remove'); save(); solve(); return;
   }
-  if (c.t) { if (c.t !== tool) tip('Something is already here. Use Remove first.'); return; }
-  const b = B[tool]; if (S.money < b.cost) { tip('Not enough money yet.'); return; }
-  S.money -= b.cost; c.t = tool; c.pop = 0; save();
-  solve(); firstTips(x, y);
+  if (c.t) { if (!drag && c.t !== tool) tip('Something is already here. Use Remove first.'); return; }
+  if (tool === 'station' && S.grid.some(o => o.t === 'station')) { tip('One station per district.'); return; }
+  const cost = costOf(tool); if (S.money < cost) { if (!drag || tool !== 'road') tip('Not enough money yet: ' + B[tool].name + ' costs ' + yen(cost) + '.'); return; }
+  S.money -= cost; Object.assign(c, { t: tool, pop: 0, lv: 1 });
+  if (tool === 'yatai') { // a new alley prefers a dish its neighbours don't sell, so hashigo pairs come naturally
+    const near = tiles.filter(o => o.c.t === 'yatai' && dist(o, { x, y }) <= FOOD_R).map(o => o.c.dish);
+    const pool = DISHES.filter(d => !near.includes(d));
+    c.dish = (pool.length ? pool : DISHES)[Math.floor(Math.random() * (pool.length || DISHES.length))];
+  }
+  if (tool === 'neon') c.word = NEON_WORDS[Math.floor(Math.random() * NEON_WORDS.length)];
+  sfx(tool === 'road' ? 'road' : 'build'); save(); solve(); if (!drag) explain(x, y);
 }
-function firstTips(x, y) {
+function explain(x, y) {
   const i = y * N + x, f = info[i], c = at(x, y);
   if (c.t === 'house' && !f.road) tip('Housing needs a road right next to it.');
-  else if (c.t === 'house' && !f.power) tip('No power here. A power plant lights 5 homes within 3 squares.');
+  else if (c.t === 'house' && !f.power) tip('No power here. A power plant feeds homes within 3 squares.');
   else if (c.t === 'house' && !f.food) tip('No food nearby. People want a yatai alley within 2 squares.');
   else if (c.t === 'yatai' && !f.road) tip('A yatai alley needs a road next to it, or nobody can reach it.');
+  else if (c.t === 'yatai') tip(DISH_NAME[c.dish] + ' alley is open. Tap it any time to serve its rush.' + (f.pals && f.pals.length ? ' Hashigo with ' + f.pals.map(d => DISH_NAME[d]).join(' & ') + ': +' + Math.round((f.mix - 1) * 100) + '%' : ''));
+  else if (c.t === 'neon' && !f.power) tip('The sign is dark. It needs power within 3 squares.');
+  else if (c.t === 'neon') tip('The sign is lit! Full housing within 2 squares grows into a neon block.');
+  else if (c.t === 'station' && !f.road) tip('The station needs a road next to it.');
+  else if (c.t === 'station') tip('Station open. Neon blocks within 3 squares can become towers, and the last train fills nearby alleys.');
   else if (c.t === 'house') tip('Power, food and a road: people are moving in!');
 }
+function describe(x, y) {
+  const i = y * N + x, f = info[i], c = at(x, y);
+  if (c.t === 'house') {
+    const miss = [!f.road && 'a road', !f.power && 'power', !f.food && 'food'].filter(Boolean);
+    const next = f.allow > c.lv ? (f.grow ? ' Growing a floor when full.' : ' Could grow, but its power plant or alley is full.') : c.lv === 1 ? ' A lit neon sign within 2 would let it grow.' : c.lv === 2 ? ' A station within 3 would make it a tower.' : '';
+    tip(['Walk-up', 'Neon block', 'Tower'][c.lv - 1] + ': ' + Math.floor(c.pop) + ' / ' + CAPS[Math.min(c.lv, f.allow)] + ' residents.' + (miss.length ? ' Missing ' + miss.join(' and ') + '.' : next), 7);
+  } else if (c.t === 'power') tip('Power plant: ' + (f.left != null ? f.left : POWER_CAP) + ' of ' + POWER_CAP + ' units free. Walk-ups use 1, neon blocks 2, towers 3. Each unit in use costs ¥' + UNIT_UPKEEP + '/sec.', 7);
+  else if (c.t === 'neon') tip(f.power ? 'The ' + c.word + ' sign is lit.' : 'The sign is dark: no power within 3 squares.', 7);
+  else if (c.t === 'yatai' && f.road) {
+    const parts = [DISH_NAME[c.dish] + ' alley feeds ' + Math.floor(f.served || 0) + ' / ' + FOOD_CAP];
+    if (f.pals.length) parts.push('hashigo with ' + f.pals.map(d => DISH_NAME[d]).join(' & '));
+    if (f.rivals.length) parts.push('splits customers with another ' + DISH_NAME[c.dish] + ' alley');
+    tip(parts.join(' · ') + ' (x' + f.mix.toFixed(2) + ')', 7);
+  } else explain(x, y);
+}
 let tipT = 0;
-function tip(msg) { $('tip').textContent = msg; $('tip').classList.add('on'); tipT = 3.2; }
+function tip(msg, sec) { $('tip').textContent = msg; $('tip').classList.add('on'); tipT = sec || 5; }
 
 // ---------- Drawing ----------
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
-  const top = W < 520 ? 130 : 80, bottom = 90;
-  tw = Math.min((W - 24) / N, ((H - top - bottom) / N) * 2 * 0.8); th = tw / 2;
-  ox = W / 2; oy = top + (H - top - bottom - N * th - th * 1.4) / 2 + th * 1.4;
+  layout();
+}
+function layout() {
+  const portrait = W < 600, top = portrait ? 140 : 76, bottom = portrait ? 132 : 96;
+  const base = Math.min((W - 16) / N, ((H - top - bottom) / N) * 2 * 0.82);
+  if (!cam.set) { cam.z = portrait ? 1.7 : 1; cam.set = true; }
+  tw = base * cam.z; th = tw / 2;
+  const cx = W / 2, cy = top + (H - top - bottom) / 2;
+  // keep the board's centre within reach of the screen
+  const lim = N * tw / 2;
+  cam.x = Math.max(-lim, Math.min(lim, cam.x)); cam.y = Math.max(-lim / 2, Math.min(lim / 2, cam.y));
+  ox = cx + cam.x; oy = cy - N * th / 2 + th * 0.4 + cam.y;
+}
+function zoomAt(f, px, py) {
+  const z = Math.max(0.8, Math.min(2.6, cam.z * f)), k = z / cam.z;
+  cam.x = (cam.x + W / 2 - px) * k - (W / 2 - px); cam.y = (cam.y - py + H / 2) * k + py - H / 2;
+  cam.z = z; layout();
 }
 const sx = (x, y) => ox + (x - y) * tw / 2, sy = (x, y) => oy + (x + y) * th / 2;
 function pick(px, py) {
@@ -108,81 +267,104 @@ function pick(px, py) {
   const x = Math.floor((a + b) / 2), y = Math.floor((b - a) / 2);
   return x >= 0 && y >= 0 && x < N && y < N ? { x, y } : null;
 }
-function diamond(x, y) { // top face of a tile
+function diamond(x, y) {
   const cx = sx(x, y), cy = sy(x, y);
   ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + tw / 2, cy + th / 2); ctx.lineTo(cx, cy + th); ctx.lineTo(cx - tw / 2, cy + th / 2); ctx.closePath();
 }
-function box(x, y, h, inset, top, left, right, edge) { // an extruded block standing on the tile
+function box(x, y, h, inset, top, left, right, edge) {
   const cx = sx(x, y), cy = sy(x, y) + th / 2, hw = tw / 2 * (1 - inset), hh = th / 2 * (1 - inset);
   const T = [cx, cy - hh - h], R = [cx + hw, cy - h], Bm = [cx, cy + hh - h], L = [cx - hw, cy - h];
   ctx.fillStyle = left; ctx.beginPath(); ctx.moveTo(L[0], L[1]); ctx.lineTo(Bm[0], Bm[1]); ctx.lineTo(Bm[0], Bm[1] + h); ctx.lineTo(L[0], L[1] + h); ctx.fill();
   ctx.fillStyle = right; ctx.beginPath(); ctx.moveTo(R[0], R[1]); ctx.lineTo(Bm[0], Bm[1]); ctx.lineTo(Bm[0], Bm[1] + h); ctx.lineTo(R[0], R[1] + h); ctx.fill();
   ctx.fillStyle = top; ctx.beginPath(); ctx.moveTo(T[0], T[1]); ctx.lineTo(R[0], R[1]); ctx.lineTo(Bm[0], Bm[1]); ctx.lineTo(L[0], L[1]); ctx.closePath(); ctx.fill();
   if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = 1.5; ctx.shadowColor = edge; ctx.shadowBlur = 8; ctx.stroke(); ctx.shadowBlur = 0; }
-  return { L, R, Bm, T, cx, cy, hw, hh };
+  return { L, R, Bm, T, cx, cy, hw, hh, h };
 }
-const rain = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.6 }));
-function reachShown() { return tool === 'house' || tool === 'power' || tool === 'yatai'; }
-function draw(t) {
+const rain = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), v: 0.6 + Math.random() * 0.6 }));
+const SKY = Array.from({ length: 22 }, (_, k) => ({ h: 40 + ((k * 73) % 110), win: (k * 37) % 5 }));
+function skyTint() {
+  const m = S.nt.m;
+  if (m < 80) return ['255,120,60', '200,60,140', 1 - m / 80];
+  if (m > 570) return ['120,170,255', '255,150,180', (m - 570) / 90];
+  return null;
+}
+function draw(t, dt) {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#140a2c'); g.addColorStop(1, '#05030b');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // skyline far away
-  ctx.fillStyle = 'rgba(80,40,140,0.35)';
-  for (let k = 0; k < 18; k++) { const bw = W / 18, bh = 40 + ((k * 73) % 90); ctx.fillRect(k * bw, oy - th * 1.6 - bh * 0.6, bw - 4, bh); }
-  // ground and reach overlay
-  const showReach = reachShown();
-  const hv = hover && tool !== 'bull' && tool !== 'road' ? hover : null;
+  const tint = skyTint();
+  if (tint) { const k = ctx.createLinearGradient(0, 0, 0, H * 0.6); k.addColorStop(0, 'rgba(' + tint[0] + ',' + 0.4 * tint[2] + ')'); k.addColorStop(1, 'rgba(' + tint[1] + ',0)'); ctx.fillStyle = k; ctx.fillRect(0, 0, W, H * 0.6); }
+  // far skyline grows with the district
+  const grow = Math.min(1, totalPop() / 400), bw = W / SKY.length;
+  SKY.forEach((b, k) => {
+    const h = b.h * (0.7 + grow * 0.8), x = k * bw, y = oy - th * 2 - h * 0.55;
+    ctx.fillStyle = 'rgba(70,35,130,0.4)'; ctx.fillRect(x, y, bw - 4, h);
+    if (grow > 0.1) for (let w = 0; w < 4; w++) { ctx.fillStyle = (w + b.win) % 3 ? 'rgba(255,63,164,0.35)' : 'rgba(47,243,255,0.35)'; if ((w * 7 + k) % 4 < grow * 4) ctx.fillRect(x + 6 + (w % 2) * (bw / 2 - 6), y + 10 + Math.floor(w / 2) * 14, 4, 6); }
+  });
+  const showReach = tool === 'house' || tool === 'power' || tool === 'yatai' || tool === 'neon' || tool === 'station';
+  const hv = hover && showReach ? hover : null;
+  const R = { power: POWER_R, yatai: FOOD_R, neon: HYPE_R, station: STATION_R }[tool];
+  const near = (type, r, x, y) => tiles.some(o => o.c.t === type && dist(o, { x, y }) <= r);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    diamond(x, y); ctx.fillStyle = '#120c22'; ctx.fill(); ctx.strokeStyle = 'rgba(140,100,255,0.18)'; ctx.lineWidth = 1; ctx.stroke();
+    diamond(x, y); ctx.fillStyle = '#120c22'; ctx.fill(); ctx.strokeStyle = 'rgba(140,100,255,0.16)'; ctx.lineWidth = 1; ctx.stroke();
     if (showReach) {
-      const near = (type, r) => S.grid.some((c, i) => c.t === type && dist({ x: i % N, y: Math.floor(i / N) }, { x, y }) <= r);
-      if (near('yatai', FOOD_R)) { diamond(x, y); ctx.fillStyle = 'rgba(255,160,60,0.14)'; ctx.fill(); }
-      if (near('power', POWER_R)) { diamond(x, y); ctx.fillStyle = 'rgba(47,243,255,0.08)'; ctx.fill(); }
+      if (near('yatai', FOOD_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(255,160,60,0.13)'; ctx.fill(); }
+      if (near('power', POWER_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(47,243,255,0.08)'; ctx.fill(); }
+      if ((tool === 'neon' || tool === 'station') && near('neon', HYPE_R, x, y)) { diamond(x, y); ctx.fillStyle = 'rgba(255,63,164,0.1)'; ctx.fill(); }
     }
-    if (hv && (tool === 'power' || tool === 'yatai') && dist(hv, { x, y }) <= (tool === 'power' ? POWER_R : FOOD_R)) {
-      diamond(x, y); ctx.fillStyle = tool === 'power' ? 'rgba(47,243,255,0.2)' : 'rgba(255,160,60,0.24)'; ctx.fill();
+    if (hv && R && dist(hv, { x, y }) <= R) {
+      diamond(x, y); ctx.fillStyle = { power: 'rgba(47,243,255,0.22)', yatai: 'rgba(255,160,60,0.26)', neon: 'rgba(255,63,164,0.24)', station: 'rgba(255,211,90,0.2)' }[tool]; ctx.fill();
     }
   }
-  if (hover) { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
-  // buildings back to front
-  for (let s = 0; s < N * 2 - 1; s++) for (let y = 0; y < N; y++) {
-    const x = s - y; if (x < 0 || x >= N) continue;
-    drawTile(x, y, t);
+  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
+  stepWalkers(dt);
+  for (let s = 0; s < N * 2 - 1; s++) {
+    for (let y = 0; y < N; y++) { const x = s - y; if (x >= 0 && x < N) drawTile(x, y, t); }
+    for (const w of walkers) if (Math.floor(w.x + 0.5) + Math.floor(w.y + 0.5) === s) drawWalker(w);
   }
-  // rain
+  // level-up flashes
+  lvlFlash = lvlFlash.filter(f => (f.t += dt) < 1.2);
+  for (const f of lvlFlash) { const cx = sx(f.x, f.y), cy = sy(f.x, f.y) + th / 2; ctx.strokeStyle = 'rgba(255,211,90,' + (1 - f.t / 1.2) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(cx, cy, tw * (0.3 + f.t), th * (0.3 + f.t), 0, 0, 7); ctx.stroke(); }
   ctx.strokeStyle = 'rgba(190,210,255,0.22)'; ctx.lineWidth = 1; ctx.beginPath();
-  for (const d of rain) { d.y += d.v * 0.012; if (d.y > 1) { d.y = 0; d.x = Math.random(); } const px = d.x * W, py = d.y * H; ctx.moveTo(px, py); ctx.lineTo(px - 2, py + 12); }
+  for (const d of rain) { d.y += d.v * dt * 0.9; if (d.y > 1) { d.y = 0; d.x = Math.random(); } const px = d.x * W, py = d.y * H; ctx.moveTo(px, py); ctx.lineTo(px - 2, py + 12); }
   ctx.stroke();
+}
+function windows(b, n, lit, cols) {
+  const rows = Math.ceil(n / 2);
+  for (let k = 0; k < n; k++) {
+    const side = k % 2, row = Math.floor(k / 2), on = k < lit;
+    const u = side ? 0.65 : 0.35, base = side ? [b.Bm[0] + (b.R[0] - b.Bm[0]) * 0.5, b.Bm[1] + (b.R[1] - b.Bm[1]) * 0.5] : [b.L[0] + (b.Bm[0] - b.L[0]) * 0.5, b.L[1] + (b.Bm[1] - b.L[1]) * 0.5];
+    const wy = base[1] + b.h * (0.15 + row * 0.75 / rows) - 2, wx = base[0] - (u - 0.5) * 2;
+    ctx.fillStyle = on ? cols[k % cols.length] : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(wx - tw * 0.04, wy, Math.max(2, tw * 0.08), Math.max(2, b.h * 0.5 / rows));
+  }
 }
 function drawTile(x, y, t) {
   const c = at(x, y), i = y * N + x, f = info[i] || {};
   if (!c.t) return;
   if (c.t === 'road') {
-    diamond(x, y); ctx.fillStyle = '#2a2540'; ctx.fill();
+    diamond(x, y); ctx.fillStyle = '#28233e'; ctx.fill();
     const cx = sx(x, y), cy = sy(x, y) + th / 2;
-    ctx.strokeStyle = 'rgba(255,211,90,0.5)'; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2;
-    const h = at(x + 1, y) && at(x + 1, y).t === 'road' || at(x - 1, y) && at(x - 1, y).t === 'road';
+    ctx.strokeStyle = 'rgba(255,211,90,0.45)'; ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2;
+    const rx = (at(x + 1, y) || {}).t === 'road' || (at(x - 1, y) || {}).t === 'road', ry = (at(x, y + 1) || {}).t === 'road' || (at(x, y - 1) || {}).t === 'road';
     ctx.beginPath();
-    if (h) { ctx.moveTo(cx - tw / 4, cy - th / 4); ctx.lineTo(cx + tw / 4, cy + th / 4); } else { ctx.moveTo(cx + tw / 4, cy - th / 4); ctx.lineTo(cx - tw / 4, cy + th / 4); }
+    if (rx || !ry) { ctx.moveTo(cx - tw / 4, cy - th / 4); ctx.lineTo(cx + tw / 4, cy + th / 4); }
+    if (ry) { ctx.moveTo(cx + tw / 4, cy - th / 4); ctx.lineTo(cx - tw / 4, cy + th / 4); }
     ctx.stroke(); ctx.setLineDash([]);
+    // puddle reflections of the neon
+    ctx.fillStyle = 'rgba(255,63,164,' + (0.06 + 0.04 * Math.sin(t * 1.3 + x * 2 + y)) + ')'; ctx.beginPath(); ctx.ellipse(cx + tw * 0.12, cy + th * 0.05, tw * 0.12, th * 0.08, 0, 0, 7); ctx.fill();
     return;
   }
   if (c.t === 'house') {
-    const full = c.pop / HOUSE_MAX, h = th * (1.1 + 1.2 * Math.min(1, full + 0.2));
-    const b = box(x, y, h, 0.18, '#3a2d5e', '#241a40', '#1a1230', full > 0.95 ? 'rgba(255,63,164,0.8)' : null);
-    // lit windows show how full it is
-    const lit = Math.round(full * 6);
-    for (let k = 0; k < 6; k++) {
-      const col = k % 2, row = Math.floor(k / 2), on = k < lit;
-      const wx = b.Bm[0] - b.hw * (0.75 - col * 0.35), wy = b.Bm[1] - b.hh * (0.6 - col * 0.35) + 4 + row * (h / 3.4);
-      ctx.fillStyle = on ? (k % 3 === 0 ? '#2ff3ff' : '#ff8ad0') : 'rgba(255,255,255,0.06)';
-      ctx.fillRect(wx, wy, Math.max(2, tw * 0.07), Math.max(2, th * 0.12));
-    }
-    // what it is missing
+    const lv = c.lv, cap = CAPS[Math.min(lv, f.allow || 1)] || 8, full = c.pop / cap;
+    const hgt = th * [0, 1.3, 2.6, 4.4][lv];
+    const pal = [null, ['#3a2d5e', '#241a40', '#1a1230'], ['#45285e', '#2c1842', '#1f1030'], ['#24334f', '#16203a', '#0f182c']][lv];
+    const b = box(x, y, hgt, lv === 3 ? 0.14 : 0.18, pal[0], pal[1], pal[2], lv >= 2 && full > 0.9 ? (lv === 3 ? 'rgba(47,243,255,0.8)' : 'rgba(255,63,164,0.8)') : null);
+    const nWin = [0, 4, 8, 12][lv];
+    windows(b, nWin, Math.round(Math.min(1, full) * nWin), lv === 3 ? ['#2ff3ff', '#bfe9ff'] : ['#ff8ad0', '#2ff3ff', '#ffd35a']);
+    if (lv === 3) { ctx.fillStyle = 'rgba(255,63,164,' + (0.6 + 0.4 * Math.sin(t * 3 + x)) + ')'; ctx.fillRect(b.T[0] - 1, b.T[1] - th * 0.6, 2, th * 0.6); ctx.beginPath(); ctx.arc(b.T[0], b.T[1] - th * 0.6, 2.5, 0, 7); ctx.fill(); }
     const miss = !f.road ? 'ROAD' : !f.power && !f.food ? 'POWER + FOOD' : !f.power ? 'POWER' : !f.food ? 'FOOD' : '';
-    if (miss) badge(b.T[0], b.T[1] - 8, miss, '#ff4b6e');
-    else if (c.pop >= 1) badge(b.T[0], b.T[1] - 8, String(Math.floor(c.pop)), '#2ff3ff', true);
+    if (miss) badge(b.T[0], b.T[1] - 6, miss, '#ff4b6e');
     return;
   }
   if (c.t === 'power') {
@@ -194,77 +376,265 @@ function drawTile(x, y, t) {
     ctx.shadowBlur = 0;
     return;
   }
+  if (c.t === 'neon') {
+    const cx = sx(x, y), cy = sy(x, y) + th / 2, lit = f.power, hgt = th * 2.2, w = tw * 0.26;
+    ctx.fillStyle = '#1a1028'; ctx.fillRect(cx - 1.5, cy - hgt, 3, hgt);
+    const col = ['#ff3fa4', '#2ff3ff', '#ffd35a'][(x + y) % 3];
+    ctx.fillStyle = 'rgba(10,5,20,0.9)'; ctx.strokeStyle = lit ? col : 'rgba(150,130,180,0.5)'; ctx.lineWidth = 2;
+    if (lit && Math.sin(t * 9 + x * 5) > -0.97) { ctx.shadowColor = col; ctx.shadowBlur = 16; }
+    ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - hgt, w, hgt * 0.6, 4); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.fillStyle = lit ? col : 'rgba(150,130,180,0.6)'; ctx.font = '900 ' + Math.round(w * 0.75) + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(c.word || '夜', cx, cy - hgt * 0.7);
+    if (lit) { const gg = ctx.createRadialGradient(cx, cy, 2, cx, cy, tw * 0.6); gg.addColorStop(0, hexA(col, 0.25)); gg.addColorStop(1, hexA(col, 0)); ctx.fillStyle = gg; ctx.beginPath(); ctx.ellipse(cx, cy, tw * 0.6, th * 0.6, 0, 0, 7); ctx.fill(); }
+    else badge(cx, cy - hgt - 4, 'POWER', '#ff4b6e');
+    return;
+  }
+  if (c.t === 'station') {
+    const b = box(x, y, th * 1.1, 0.04, '#4a4266', '#2e2744', '#221c34', 'rgba(255,211,90,0.8)');
+    ctx.fillStyle = '#5a1f2a'; ctx.beginPath(); ctx.moveTo(b.L[0] - 4, b.L[1] + 2); ctx.lineTo(b.T[0], b.T[1] - th * 0.35); ctx.lineTo(b.R[0] + 4, b.R[1] + 2); ctx.lineTo(b.Bm[0], b.Bm[1] + th * 0.2); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = lastTrain() ? '#ff3fa4' : 'rgba(255,211,90,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = lastTrain() ? '#ff3fa4' : '#ffd35a'; ctx.font = '900 ' + Math.round(tw * 0.17) + 'px "Hiragino Sans","Yu Gothic","Meiryo",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10; ctx.fillText('駅', (b.L[0] + b.Bm[0]) / 2, (b.L[1] + b.Bm[1]) / 2 + b.h * 0.5); ctx.shadowBlur = 0;
+    if (!f.road) badge(b.T[0], b.T[1] - 6, 'ROAD', '#ff4b6e');
+    return;
+  }
   if (c.t === 'yatai') {
-    const b = box(x, y, th * 0.55, 0.22, '#5a2a1a', '#3a1a10', '#2a120a', null);
-    // roof
-    ctx.fillStyle = '#c0362c'; ctx.beginPath();
-    ctx.moveTo(b.L[0] - 3, b.L[1] - th * 0.35); ctx.lineTo(b.T[0], b.T[1] - th * 0.55); ctx.lineTo(b.R[0] + 3, b.R[1] - th * 0.35); ctx.lineTo(b.Bm[0], b.Bm[1] - th * 0.15); ctx.closePath(); ctx.fill();
-    // lanterns
-    const sw = Math.sin(t * 2 + y) * 1.5;
-    for (const k of [0.3, 0.7]) {
-      const lx = b.L[0] + (b.Bm[0] - b.L[0]) * k + sw, ly = b.L[1] + (b.Bm[1] - b.L[1]) * k - th * 0.05;
-      ctx.fillStyle = '#ffb347'; ctx.shadowColor = '#ff8a2a'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.ellipse(lx, ly, tw * 0.05, tw * 0.065, 0, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
-    }
-    if (!f.road) badge(b.T[0], b.T[1] - th * 0.7, 'ROAD', '#ff4b6e');
+    const im = IMG['stall_' + (c.dish || 'ramen')], cx = sx(x, y), cy = sy(x, y) + th * 0.78;
+    const glow = ctx.createRadialGradient(cx, cy - th * 0.2, 2, cx, cy - th * 0.2, tw * 0.7);
+    glow.addColorStop(0, f.boost > 1 ? 'rgba(255,63,164,0.45)' : 'rgba(255,150,60,0.3)'); glow.addColorStop(1, 'rgba(255,150,60,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.ellipse(cx, cy - th * 0.2, tw * 0.7, th * 0.7, 0, 0, 7); ctx.fill();
+    if (ok(im)) { const w = tw * 0.95, h = w * im.naturalHeight / im.naturalWidth; ctx.drawImage(im, cx - w / 2, cy - h, w, h); }
+    else box(x, y, th * 0.6, 0.22, '#5a2a1a', '#3a1a10', '#2a120a', null);
+    if (!f.road) badge(cx, cy - tw * 0.95, 'ROAD', '#ff4b6e');
+    else if (c.famous === S.nt.n + 1) badge(cx, cy - tw * 0.95, '★ FAMOUS x2', '#ffd35a');
+    else if (c.rushN !== S.nt.n + 1) badge(cx, cy - tw * 0.95, 'RUSH! tap', '#2ff3ff', Math.sin(t * 5) > 0);
+    return;
   }
 }
-function badge(x, y, txt, col, small) {
-  ctx.font = (small ? '800 11px' : '800 11px') + ' system-ui, sans-serif';
-  const w = ctx.measureText(txt).width + 10;
-  ctx.fillStyle = 'rgba(10,6,20,0.85)'; ctx.strokeStyle = col; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 16, w, 15, 7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y - 8.5);
+function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
+function badge(x, y, txt, col, pulse) {
+  ctx.font = '800 12px system-ui, sans-serif';
+  const w = ctx.measureText(txt).width + 12;
+  ctx.fillStyle = 'rgba(10,6,20,0.88)'; ctx.strokeStyle = col; ctx.lineWidth = pulse ? 2 : 1;
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 18, w, 17, 8); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y - 9.5);
+}
+
+// ---------- People walking the streets ----------
+let walkers = [];
+function roadTiles() { return tiles.filter(o => o.c.t === 'road'); }
+function stepWalkers(dt) {
+  const roads = roadTiles();
+  const want = Math.min(40, Math.floor(totalPop() / 6) + (lastTrain() ? 12 : 0));
+  walkers = walkers.filter(w => { const c = at(Math.round(w.tx), Math.round(w.ty)); return c && c.t === 'road'; });
+  while (walkers.length < want && roads.length) {
+    const r = roads[Math.floor(Math.random() * roads.length)];
+    walkers.push({ x: r.x, y: r.y, tx: r.x, ty: r.y, spr: Math.random() < 0.5 ? 'cust_a' : 'cust_b', sp: 0.7 + Math.random() * 0.6, o: Math.random() });
+  }
+  if (walkers.length > want + 4) walkers.length = want;
+  for (const w of walkers) {
+    const dx = w.tx - w.x, dy = w.ty - w.y, d = Math.hypot(dx, dy);
+    if (d < 0.02) {
+      const opts = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => [w.tx + a, w.ty + b]).filter(([a, b]) => (at(a, b) || {}).t === 'road');
+      if (opts.length) { const o = opts[Math.floor(Math.random() * opts.length)]; w.tx = o[0]; w.ty = o[1]; w.flip = o[0] - w.x + (o[1] - w.y) * -1 < 0; }
+    } else { const s = Math.min(d, dt * w.sp); w.x += dx / d * s; w.y += dy / d * s; }
+  }
+}
+function drawWalker(w) {
+  const im = IMG[w.spr]; if (!ok(im)) return;
+  const cx = sx(w.x, w.y) + (w.o - 0.5) * tw * 0.3, cy = sy(w.x, w.y) + th * 0.55 + (w.o - 0.5) * th * 0.3, h = th * 1.05, wd = h * im.naturalWidth / im.naturalHeight;
+  ctx.save(); ctx.globalAlpha = 0.95; ctx.translate(cx, cy); if (w.flip) ctx.scale(-1, 1); ctx.drawImage(im, -wd / 2, -h, wd, h); ctx.restore();
+}
+
+// ---------- Yatai rush: the old street game, now a 20-second minigame inside each alley ----------
+// The street around the alley shapes the rush: the stalls are the dishes of nearby alleys, bigger homes nearby bring a richer crowd,
+// and at the last train an alley by the station gets a faster, bigger rush.
+const RUSH = { on: false, alley: null, stalls: [], want: null, left: 0, wait: 0, waitMax: 0, served: 0, combo: 0, lock: 0, crowd: 1, fast: 1 };
+function openRush(x, y) {
+  const c = at(x, y), f = info[y * N + x];
+  if (!f.road) { tip('This alley needs a road first.'); return; }
+  if (c.rushN === S.nt.n + 1) { tip('This alley already had its rush tonight. Come back after dawn.'); return; }
+  const near = tiles.filter(o => o.c.t === 'yatai' && o.c.dish !== c.dish && dist(o, { x, y }) <= 3).sort((a, b) => dist(a, { x, y }) - dist(b, { x, y })).map(o => o.c.dish);
+  const others = [...new Set(near)].slice(0, 2);
+  for (const d of DISHES.slice().sort(() => Math.random() - 0.5)) if (others.length < 2 && d !== c.dish && !others.includes(d)) others.push(d);
+  const floors = tiles.filter(o => o.c.t === 'house' && dist(o, { x, y }) <= FOOD_R).reduce((s, o) => s + o.c.lv - 1, 0);
+  RUSH.crowd = Math.min(2.5, 1 + 0.25 * floors) * (f.train ? 2 : 1); RUSH.fast = f.train ? 0.75 : 1;
+  RUSH.alley = { x, y }; RUSH.stalls = [c.dish, ...others].sort(() => Math.random() - 0.5);
+  RUSH.served = 0; RUSH.combo = 0; RUSH.on = false;
+  $('rushTitle').textContent = DISH_NAME[c.dish] + ' Alley Rush';
+  $('rushScore').textContent = '0 served';
+  const why = [floors ? 'neon blocks nearby: richer crowd' : '', f.train ? 'last-train crowd: faster, tips x2' : ''].filter(Boolean).join(' · ');
+  $('rushHelp').innerHTML = 'Twenty seconds of hungry customers. Tap the stall with the dish they want (or press <b>1 2 3</b>). Serve 10 or more and the alley is <b>famous x2</b> until dawn.' + (why ? '<br><b>' + why + ' (tips x' + RUSH.crowd.toFixed(2) + ')</b>' : '');
+  $('rushStalls').innerHTML = RUSH.stalls.map((d, k) => '<button data-k="' + k + '" aria-label="' + (k + 1) + ': ' + DISH_NAME[d] + '" disabled><img src="assets/stall_' + d + '.webp" alt=""><div>' + (k + 1) + ' · ' + DISH_NAME[d] + '</div></button>').join('');
+  $('rushDish').src = 'assets/icon_' + c.dish + '.webp'; $('rushWant').textContent = DISH_NAME[c.dish]; $('rushWait').style.width = '100%'; $('rushTime').style.width = '100%';
+  $('rushGo').textContent = 'Start the rush'; $('rushGo').classList.remove('hidden'); $('rushNo').classList.remove('hidden');
+  $('rush').classList.remove('hidden'); setInert(true); $('rushGo').focus();
+}
+function setInert(on) { for (const id of ['tools', 'hud', 'city']) { const el = $(id); if (on) el.setAttribute('inert', ''); else el.removeAttribute('inert'); } }
+function closeRush() { if (RUSH.on) return; $('rush').classList.add('hidden'); setInert(false); hud(true); }
+function startRush() {
+  RUSH.on = true; RUSH.left = 20; RUSH.lock = 0; $('rushGo').classList.add('hidden'); $('rushNo').classList.add('hidden');
+  document.querySelectorAll('#rushStalls button').forEach(b => { b.disabled = false; });
+  nextOrder(); document.querySelector('#rushStalls button').focus();
+}
+function nextOrder() {
+  RUSH.want = RUSH.stalls[Math.floor(Math.random() * 3)];
+  RUSH.waitMax = Math.max(1.1, 2.4 - RUSH.served * 0.08) * RUSH.fast; RUSH.wait = RUSH.waitMax;
+  $('rushDish').src = 'assets/icon_' + RUSH.want + '.webp'; $('rushWant').textContent = DISH_NAME[RUSH.want];
+  $('rushCust').src = 'assets/' + (Math.random() < 0.5 ? 'cust_a' : 'cust_b') + '.webp';
+}
+function serve(k) {
+  if (!RUSH.on || RUSH.lock > 0) return;
+  const o = $('rushDish').closest('.rorder');
+  o.classList.remove('ok', 'bad'); void o.offsetWidth;
+  if (RUSH.stalls[k] === RUSH.want) { RUSH.served++; RUSH.combo++; o.classList.add('ok'); sfx('ok'); }
+  else { RUSH.combo = 0; o.classList.add('bad'); RUSH.left = Math.max(0, RUSH.left - 1.5); RUSH.lock = 0.45; sfx('bad'); } // a wrong dish costs time and a short pause, so mashing doesn't pay
+  $('rushScore').textContent = RUSH.served + ' served' + (RUSH.combo >= 3 ? ' · combo ' + RUSH.combo : '');
+  nextOrder();
+}
+function stepRush(dt) {
+  if (!RUSH.on) return;
+  RUSH.left -= dt; RUSH.wait -= dt; RUSH.lock -= dt;
+  if (RUSH.wait <= 0) { RUSH.combo = 0; nextOrder(); }
+  $('rushTime').style.width = Math.max(0, RUSH.left / 20 * 100) + '%';
+  $('rushWait').style.width = Math.max(0, RUSH.wait / RUSH.waitMax * 100) + '%';
+  $('rushStalls').classList.toggle('lock', RUSH.lock > 0);
+  if (RUSH.left <= 0) endRush();
+}
+function endRush() {
+  RUSH.on = false; $('rushStalls').classList.remove('lock');
+  const c = at(RUSH.alley.x, RUSH.alley.y), n = RUSH.served, famous = n >= 10;
+  c.rushN = S.nt.n + 1; if (famous) c.famous = S.nt.n + 1;
+  const pay = Math.round(Math.max(30, Math.max(1, rate) * Math.min(n, 20) * RUSH.crowd)); // at most about the 20 seconds you spent, times the crowd
+  S.money += pay; S.rushes++; S.nt.rush++; S.best = Math.max(S.best, n); save(); sfx(famous ? 'goal' : 'build');
+  document.querySelectorAll('#rushStalls button').forEach(b => { b.disabled = true; });
+  $('rushHelp').innerHTML = 'Served <b>' + n + '</b> (best ' + S.best + ') · tips <b>+' + yen(pay) + '</b>' + (famous ? ' · the alley is <b>famous x2</b> until dawn!' : ' · serve 10 to make it famous.');
+  $('rushGo').textContent = 'Back to the district'; $('rushGo').classList.remove('hidden'); $('rushGo').focus();
+}
+$('rushGo').addEventListener('click', () => { if (!RUSH.on && $('rushGo').textContent.startsWith('Start')) startRush(); else closeRush(); });
+$('rushNo').addEventListener('click', closeRush);
+$('rushStalls').addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.disabled) serve(+b.dataset.k); });
+addEventListener('keydown', e => {
+  if ($('rush').classList.contains('hidden')) return;
+  if (e.key === 'Escape') { closeRush(); return; }
+  if (e.repeat) return;
+  if (RUSH.on && ['1', '2', '3'].includes(e.key)) { e.preventDefault(); serve(+e.key - 1); }
+});
+
+// ---------- Sound: tiny synth blips, no files ----------
+let AC = null, muted = localStorage.getItem('neoncity_mute') === '1';
+function sfx(k) {
+  if (muted) return;
+  try { AC = AC || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  if (AC.state === 'suspended') AC.resume();
+  const notes = { build: [[523, 0.08]], road: [[392, 0.04]], remove: [[220, 0.1]], grow: [[659, 0.1], [880, 0.14]], goal: [[523, 0.1], [659, 0.1], [784, 0.18]],
+    dawn: [[392, 0.2], [523, 0.2], [659, 0.35]], ok: [[880, 0.06]], bad: [[150, 0.14]], train: [[740, 0.15], [587, 0.25]] }[k] || [];
+  let t = AC.currentTime;
+  for (const [f, d] of notes) {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = k === 'bad' ? 'sawtooth' : 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + d + 0.02); t += d * 0.8;
+  }
 }
 
 // ---------- HUD ----------
-function hud() {
+let newBtn = null;
+function hud(force) {
   $('money').textContent = yen(S.money);
-  $('rate').textContent = (rate >= 0 ? '+' : '') + yen(Math.abs(rate)).replace('¥', rate < 0 ? '-¥' : '¥') + ' / sec';
+  $('rate').textContent = (rate < 0 ? '-' : '+') + yen(Math.abs(rate)) + ' / sec';
   $('rate').style.color = rate < 0 ? '#ff4b6e' : '';
-  const pop = totalPop(); $('pop').textContent = pop;
+  $('pop').textContent = totalPop();
+  $('clock').textContent = clockStr();
+  $('clockSub').textContent = lastTrain() ? 'LAST TRAIN' : 'night ' + (S.nt.n + 1);
+  $('clockBox').classList.toggle('lt', lastTrain());
   const g = GOALS[S.goal];
-  $('goalText').textContent = g ? g.t + ' (+' + yen(g.r) + ')' : 'All goals done. Keep building!';
-  $('goalBar').style.width = (g ? Math.min(100, pop / g.pop * 100) : 100) + '%';
+  if (g) { const [a, b] = goalProg(g); $('goalText').textContent = g.t + ' (+' + yen(goalReward(g)) + ')'; $('goalBar').style.width = Math.min(100, a / b * 100) + '%'; }
+  else { $('goalText').textContent = 'All goals done. Keep building!'; $('goalBar').style.width = '100%'; }
   document.querySelectorAll('#tools button').forEach(b => {
-    b.classList.toggle('on', b.dataset.t === tool);
-    const bb = B[b.dataset.t]; b.disabled = !!bb && S.money < bb.cost && b.dataset.t !== tool;
+    const t = b.dataset.t, bb = B[t];
+    b.classList.toggle('hidden', t !== 'bull' && !S.unlocked[t]);
+    b.classList.toggle('on', t === tool);
+    if (bb) { const c = costOf(t); b.querySelector('small').textContent = yen(c); b.classList.toggle('poor', S.money < c); }
+    if (force && t === newBtn) { b.classList.add('new'); setTimeout(() => b.classList.remove('new'), 3500); }
   });
+  $('btnMute').textContent = muted ? 'Sound off' : 'Sound on';
+  if (force) newBtn = null;
 }
 
 // ---------- Input ----------
+const HELP = {
+  look: 'Look: tap a building to see what it needs. Drag to move around, pinch or use + and - to zoom.',
+  road: 'Roads: drag to draw. Everything else must touch a road.',
+  house: 'Housing fills up with a road, power and food nearby.',
+  power: 'Power feeds 6 units within 3 squares (a walk-up uses 1). Each unit in use costs ¥' + UNIT_UPKEEP + ' / sec.',
+  yatai: 'A yatai alley feeds 40 residents within 2 squares. Different dishes close together share customers (hashigo bonus); the same dish splits them.',
+  neon: 'A lit neon sign lets full housing within 2 squares grow into a neon block (20 residents).',
+  station: 'The station turns neon blocks within 3 squares into towers, and at the last train nearby alleys earn x3.',
+  bull: 'Remove gives half the price back. Drag to remove several.',
+};
+const REACH = { house: 1, power: 1, yatai: 1, neon: 1, station: 1 };
 document.querySelectorAll('#tools button').forEach(b => b.addEventListener('click', () => {
-  tool = b.dataset.t;
-  if (!S.tips[tool]) {
-    S.tips[tool] = 1;
-    tip({ road: 'Roads: drag to draw. Housing and yatai alleys must touch a road.',
-      house: 'Housing fills up when it has a road, power and food nearby.',
-      power: 'Power lights the 5 nearest homes within 3 squares. It costs ¥1.2 / sec to run.',
-      yatai: 'A yatai alley feeds homes within 2 squares and earns from every resident it feeds.',
-      bull: 'Remove gives half the price back.' }[tool]);
-  }
+  tool = b.dataset.t; pending = null;
+  if (!S.tips[tool]) { S.tips[tool] = 1; tip(HELP[tool], 7); }
   hud();
 }));
-const ptr = e => { const r = cv.getBoundingClientRect(); return pick(e.clientX - r.left, e.clientY - r.top); };
-cv.addEventListener('pointerdown', e => { const p = ptr(e); hover = p; if (!p) return; painting = tool === 'road' || tool === 'bull'; lastPaint = p.x + ',' + p.y; place(p.x, p.y); hud(); });
-cv.addEventListener('pointermove', e => {
-  const p = ptr(e); hover = p;
-  if (painting && p && lastPaint !== p.x + ',' + p.y) { lastPaint = p.x + ',' + p.y; place(p.x, p.y); hud(); }
+$('btnMute').addEventListener('click', () => { muted = !muted; localStorage.setItem('neoncity_mute', muted ? '1' : '0'); hud(); });
+$('btnZin').addEventListener('click', () => zoomAt(1.25, W / 2, H / 2));
+$('btnZout').addEventListener('click', () => zoomAt(0.8, W / 2, H / 2));
+const pts = new Map(); let down = null, pinch = 0, panned = false;
+const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function paintLine(a, b) { // fill every square between two drag points, so fast strokes leave no gaps
+  const n = Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  for (let k = 1; k <= n; k++) place(Math.round(a.x + (b.x - a.x) * k / n), Math.round(a.y + (b.y - a.y) * k / n), true);
+}
+function tapAt(p, e) {
+  const c = at(p.x, p.y);
+  if (c.t === 'yatai' && tool !== 'bull') { openRush(p.x, p.y); return; } // alleys open their rush from any tool
+  // on touch there is no hover: the first tap previews the reach, the second builds
+  if (e.pointerType === 'touch' && REACH[tool] && !c.t && !(pending && pending.x === p.x && pending.y === p.y)) { pending = p; hover = p; tip('Tap again to build ' + B[tool].name + ' here (' + yen(costOf(tool)) + ').', 4); return; }
+  pending = null; place(p.x, p.y);
+}
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e));
+  if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); painting = false; down = null; return; }
+  const [px, py] = local(e), p = pick(px, py); hover = p; panned = false;
+  down = { x: px, y: py, cx: cam.x, cy: cam.y, p };
+  painting = !!p && (tool === 'road' || tool === 'bull') && !(at(p.x, p.y).t === 'yatai' && tool === 'road');
+  if (painting) { lastPaint = p; place(p.x, p.y); hud(); }
 });
-addEventListener('pointerup', () => { painting = false; });
-cv.addEventListener('pointerleave', () => { hover = null; });
+cv.addEventListener('pointermove', e => {
+  if (pts.has(e.pointerId)) pts.set(e.pointerId, local(e));
+  if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; return; }
+  const [px, py] = local(e), p = pick(px, py);
+  if (e.buttons === 0 && e.pointerType === 'mouse') { painting = false; down = null; }
+  if (painting) { if (p && lastPaint && (p.x !== lastPaint.x || p.y !== lastPaint.y)) { paintLine(lastPaint, p); lastPaint = p; hud(); } hover = p; return; }
+  if (down && Math.hypot(px - down.x, py - down.y) > 8) { panned = true; cam.x = down.cx + px - down.x; cam.y = down.cy + py - down.y; layout(); }
+  if (e.pointerType !== 'touch' || !pending) hover = p;
+});
+function endPtr(e) {
+  pts.delete(e.pointerId); if (pts.size < 2) pinch = 0;
+  if (down && !painting && !panned && down.p && e.type === 'pointerup') { tapAt(down.p, e); hud(); }
+  painting = false; down = null;
+}
+cv.addEventListener('pointerup', endPtr);
+cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hover = null; });
+cv.addEventListener('wheel', e => { e.preventDefault(); const [px, py] = local(e); zoomAt(e.deltaY < 0 ? 1.12 : 0.89, px, py); }, { passive: false });
 addEventListener('resize', resize);
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
 // ---------- Loop ----------
 let last = performance.now(), saveT = 0, hudT = 0;
 function frame(now) {
   const dt = Math.min(0.25, (now - last) / 1000); last = now;
-  tick(dt);
+  if ($('rush').classList.contains('hidden')) tick(dt); else stepRush(dt); // the district waits while you cook
   if ((hudT += dt) > 0.2) { hudT = 0; hud(); }
   if ((saveT += dt) > 5) { saveT = 0; save(); }
   if (tipT > 0 && (tipT -= dt) <= 0) $('tip').classList.remove('on');
-  draw(now / 1000);
+  draw(now / 1000, dt);
   requestAnimationFrame(frame);
 }
 resize(); solve(); hud();
-if (!S.tips.start) { S.tips.start = 1; tip('Build a road, then housing, power and a yatai alley next to it.'); }
+if (!S.tips.start) { S.tips.start = 1; tip('Your first street is open! Add housing next to the road. Tap the ramen alley to serve its rush.', 8); }
 requestAnimationFrame(frame);
