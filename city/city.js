@@ -63,10 +63,27 @@ for (const k of WALKERS) { IMG[k] = new Image(); IMG[k].src = 'assets/' + k + '.
 const ART = { walkup: ['a', 'b', 'c', 'd', 'e', 'f'], machiya: ['a', 'b', 'c', 'd', 'e', 'f'], neon: ['a', 'b', 'c', 'd', 'e', 'f'], tower: ['a', 'b', 'c'], power: ['a'], office: ['a'], station: ['a'], sento: ['a'], arcade: ['a'], shrine: ['a'] };
 for (const k in ART) for (const v of ART[k]) { const n = 'b_' + k + '_' + v; IMG[n] = new Image(); IMG[n].src = 'assets/' + n + '.webp'; }
 function artFor(kind, sd) { const vs = ART[kind]; if (!vs || !vs.length) return null; const im = IMG['b_' + kind + '_' + vs[sd % vs.length]]; return ok(im) ? im : null; }
+const DARK = new Map();
+function darkOf(im, k) { // a darker copy of a picture (empty homes, unpowered shops), made once and kept
+  const key = im.src + k; let c = DARK.get(key); if (c) return c;
+  c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(8,4,22,' + k + ')'; g.fillRect(0, 0, c.width, c.height);
+  DARK.set(key, c); return c;
+}
+let hits = []; // where each picture was drawn this frame, back to front, so a tap on a tall building picks that building
 function drawArt(im, x, y, wMul, sd, dim) { // bottom-centre of the picture sits on the front corner of the square
   const w = tw * wMul, h = w * im.naturalHeight / im.naturalWidth * (0.93 + (sd % 5) * 0.035), cx = sx(x, y), by = sy(x, y) + th * 0.98;
-  ctx.save(); if (dim) ctx.globalAlpha = 0.72; ctx.translate(cx, by); if (((sd / 7) | 0) % 2) ctx.scale(-1, 1); /* not sd % 2: that would tie the mirror to the variant */ ctx.drawImage(im, -w / 2, -h, w, h); ctx.restore();
+  const src = dim ? darkOf(im, dim) : im;
+  ctx.save(); ctx.translate(cx, by); if (((sd / 7) | 0) % 2) ctx.scale(-1, 1); /* not sd % 2: that would tie the mirror to the variant */ ctx.drawImage(src, -w / 2, -h, w, h); ctx.restore();
+  hits.push({ x, y, l: cx - w * 0.36, r: cx + w * 0.36, t: by - h * 0.95, b: by - th * 0.4 });
   return { top: by - h, cx, by, w, h };
+}
+function pickTap(px, py, p) { // the front-most picture under the pointer wins over the floor square behind it
+  for (let k = hits.length - 1; k >= 0; k--) {
+    const h = hits[k];
+    if (px >= h.l && px <= h.r && py >= h.t && py <= h.b) return !p || h.x + h.y >= p.x + p.y ? { x: h.x, y: h.y } : p;
+  }
+  return p;
 }
 const ok = im => im && im.complete && im.naturalWidth > 0;
 
@@ -317,7 +334,7 @@ function layout() {
   document.documentElement.style.setProperty('--toolsH', toolsH + 'px');
   const top = portrait ? 140 : 76, bottom = toolsH + 30, L = S.land;
   const base = Math.min((W - 16) / L, ((H - top - bottom) / L) * 2 * 0.82);
-  if (!cam.set) { cam.z = portrait ? 1.6 : 1.2; cam.set = true; }
+  if (!cam.set) { cam.z = portrait ? 1.3 : 1.2; cam.set = true; }
   tw = base * cam.z; th = tw / 2;
   const cx = W / 2, cy = top + (H - top - bottom) / 2;
   // keep the board's centre within reach of the screen
@@ -331,6 +348,7 @@ function zoomAt(f, px, py) {
   cam.z = z; layout();
 }
 const sx = (x, y) => ox + (x - y) * tw / 2, sy = (x, y) => oy + (x + y) * th / 2;
+const onScreen = (x, y) => { const cx = sx(x, y), cy = sy(x, y); return cx > -tw && cx < W + tw && cy < H + th && cy > -th * 2; }; // buildings rise above their square, never below it
 function pick(px, py) {
   const a = (px - ox) / (tw / 2), b = (py - oy) / (th / 2);
   const x = Math.floor((a + b) / 2), y = Math.floor((b - a) / 2);
@@ -439,6 +457,7 @@ function draw(t, dt) {
   const RC = { power: 'rgba(47,243,255,0.22)', yatai: 'rgba(255,160,60,0.26)', neon: 'rgba(255,63,164,0.24)', station: 'rgba(255,211,90,0.2)', park: 'rgba(255,158,200,0.26)', shrine: 'rgba(255,90,90,0.22)', sento: 'rgba(120,200,255,0.24)', arcade: 'rgba(190,120,255,0.24)', office: 'rgba(120,170,255,0.22)' };
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const i = y * N + x;
+    if (!onScreen(x, y)) continue;
     if (!isOpen(x, y)) { // land not opened yet: dark canal water fading into the night
       const o = (N - S.land) / 2, d = Math.max(o - x, o - y, x - (o + S.land - 1), y - (o + S.land - 1));
       if (d > 3) continue;
@@ -459,10 +478,13 @@ function draw(t, dt) {
   if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' || !isOpen(hover.x, hover.y) ? '#ff4b6e' : '#ffd35a'; ctx.lineWidth = 2; ctx.stroke(); }
   canalBoats(t);
   stepWalkers(dt);
+  hits = []; later = [];
   for (let s = 0; s < N * 2 - 1; s++) {
-    for (let y = 0; y < N; y++) { const x = s - y; if (x >= 0 && x < N) drawTile(x, y, t); }
+    for (let y = 0; y < N; y++) { const x = s - y; if (x >= 0 && x < N && onScreen(x, y)) drawTile(x, y, t); }
     for (const w of walkers) if (Math.floor(w.x + 0.5) + Math.floor(w.y + 0.5) === s) drawWalker(w);
   }
+  for (const f of later) f();
+  if (hover && tool !== 'look') { diamond(hover.x, hover.y); ctx.strokeStyle = tool === 'bull' || !isOpen(hover.x, hover.y) ? 'rgba(255,75,110,0.9)' : 'rgba(255,211,90,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]); } // again on top, so buildings in front can't hide it
   // level-up flashes
   lvlFlash = lvlFlash.filter(f => (f.t += dt) < 1.2);
   for (const f of lvlFlash) { const cx = sx(f.x, f.y), cy = sy(f.x, f.y) + th / 2; ctx.strokeStyle = 'rgba(255,211,90,' + (1 - f.t / 1.2) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(cx, cy, tw * (0.3 + f.t), th * (0.3 + f.t), 0, 0, 7); ctx.stroke(); }
@@ -501,7 +523,7 @@ function roofExtras(b, sd, t) {
 function drawTile(x, y, t) {
   const c = at(x, y), i = y * N + x, f = info[i] || {};
   if (!c.t) { if (isOpen(x, y)) lotDetails(x, y, t); return; }
-  const sd = (x * 73 + y * 151) % 97;
+  let sd = Math.imul(x + 1, 374761393) ^ Math.imul(y + 1, 668265263); sd = Math.imul(sd ^ (sd >>> 13), 1274126177); sd = ((sd ^ (sd >>> 16)) >>> 0) % 97;
   if (c.t === 'road') {
     const busy = f.busy || 0;
     diamond(x, y); ctx.fillStyle = busy > 45 ? '#33243f' : '#28233e'; ctx.fill();
@@ -531,8 +553,8 @@ function drawTile(x, y, t) {
     const wood = lv === 1 && (f.beauty || 0) >= 2;
     const art = artFor(lv === 3 ? 'tower' : lv === 2 ? 'neon' : wood ? 'machiya' : 'walkup', sd);
     if (art) {
-      if (lv >= 2 && full > 0.9) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, lv === 3 ? 'rgba(47,243,255,0.25)' : 'rgba(255,63,164,0.25)');
-      const a = drawArt(art, x, y, lv === 3 ? 0.84 : lv === 2 ? 0.82 : 0.9, sd, full < 0.15);
+      if (full > 0.9) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, lv === 3 ? 'rgba(47,243,255,0.25)' : lv === 2 ? 'rgba(255,63,164,0.25)' : 'rgba(255,190,110,0.22)');
+      const a = drawArt(art, x, y, lv === 3 ? 0.96 : lv === 2 ? 0.8 : 0.86, sd, full < 0.15 ? 0.55 : full < 0.6 ? 0.25 : 0);
       const miss = !f.road ? 'ROAD' : !f.power && !f.food ? 'POWER + FOOD' : !f.power ? 'POWER' : !f.food ? 'FOOD' : '';
       if (miss) warn(a.cx, a.top + 4, miss, x, y);
       return;
@@ -583,7 +605,7 @@ function drawTile(x, y, t) {
     const needPow = c.t === 'arcade' || c.t === 'office', dark = needPow && !f.power;
     if (!dark) lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.7, c.t === 'station' && lastTrain() ? 'rgba(255,63,164,0.35)' : SP[1]);
     if (c.t === 'sento') for (let q = 0; q < 3; q++) { const u = (t * 0.3 + q / 3) % 1; ctx.fillStyle = 'rgba(220,230,255,' + (0.3 * (1 - u)) + ')'; ctx.beginPath(); ctx.arc(sx(x, y) + tw * 0.12 + u * tw * 0.2, sy(x, y) - th * 1.6 - u * th * 1.2, 3 + u * tw * 0.12, 0, 7); ctx.fill(); }
-    const a = drawArt(spArt, x, y, SP[0], 0, dark);
+    const a = drawArt(spArt, x, y, SP[0], 2, dark ? 0.55 : 0);
     if (!f.road) warn(a.cx, a.top + 4, 'ROAD', x, y); else if (dark) warn(a.cx, a.top + 4, 'POWER', x, y);
     return;
   }
@@ -628,7 +650,8 @@ function drawTile(x, y, t) {
     const art = artFor('power', sd);
     if (art) {
       lightPool(sx(x, y), sy(x, y) + th / 2, tw * 0.6, 'rgba(47,243,255,' + (0.12 + 0.08 * Math.sin(t * 4 + x)) + ')');
-      drawArt(art, x, y, 0.92, sd, false);
+      const a = drawArt(art, x, y, 0.92, sd, 0);
+      later.push(() => { const p = 0.6 + 0.4 * Math.sin(t * 4 + x), r = Math.max(6, tw * 0.1); ctx.fillStyle = 'rgba(6,20,30,0.9)'; ctx.strokeStyle = 'rgba(47,243,255,' + p + ')'; ctx.lineWidth = 1.5; ctx.shadowColor = '#2ff3ff'; ctx.shadowBlur = 10 * p; ctx.beginPath(); ctx.arc(a.cx, a.top + r, r, 0, 7); ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0; ctx.fillStyle = '#ffe14a'; ctx.font = '900 ' + Math.round(r * 1.3) + 'px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('⚡', a.cx, a.top + r + 1); });
       return;
     }
     const b = box(x, y, th * 0.6, 0.12, '#1f5f7a', '#133e52', '#0d2c3c', '#2ff3ff');
@@ -666,27 +689,29 @@ function drawTile(x, y, t) {
     const glow = ctx.createRadialGradient(cx, cy - th * 0.2, 2, cx, cy - th * 0.2, tw * 0.7);
     glow.addColorStop(0, f.boost > 1 ? 'rgba(255,63,164,0.45)' : 'rgba(255,150,60,0.3)'); glow.addColorStop(1, 'rgba(255,150,60,0)');
     ctx.fillStyle = glow; ctx.beginPath(); ctx.ellipse(cx, cy - th * 0.2, tw * 0.7, th * 0.7, 0, 0, 7); ctx.fill();
-    if (ok(im)) { const w = tw * 0.95, h = w * im.naturalHeight / im.naturalWidth; ctx.drawImage(im, cx - w / 2, cy - h, w, h); }
+    if (ok(im)) { const w = tw * 0.95, h = w * im.naturalHeight / im.naturalWidth; ctx.drawImage(im, cx - w / 2, cy - h, w, h); hits.push({ x, y, l: cx - w * 0.4, r: cx + w * 0.4, t: cy - h, b: cy - th * 0.3 }); }
     else box(x, y, th * 0.6, 0.22, '#5a2a1a', '#3a1a10', '#2a120a', null);
     for (let q = 0; q < 3; q++) { const u = (t * 0.4 + q / 3 + x * 0.1) % 1; ctx.fillStyle = 'rgba(230,230,255,' + 0.22 * (1 - u) + ')'; ctx.beginPath(); ctx.arc(cx + Math.sin(u * 5 + q) * tw * 0.08, cy - tw * 0.55 - u * th * 1.4, 2 + u * tw * 0.1, 0, 7); ctx.fill(); }
     if (!f.road) warn(cx, cy - tw * 0.95, 'ROAD', x, y);
     else if (c.famous === S.nt.n + 1) badge(cx, cy - tw * 0.95, '★ FAMOUS x2', '#ffd35a');
     else if (c.rushN !== S.nt.n + 1) {
-      if (tw >= 70 || tool === 'look' || (badgeNear && Math.abs(badgeNear.x - x) + Math.abs(badgeNear.y - y) <= 2)) badge(cx, cy - tw * 0.95, 'RUSH! tap', '#2ff3ff', Math.sin(t * 5) > 0);
-      else glowDot(cx, cy - tw * 0.95 - 6, Math.sin(t * 5) > 0 ? 4.5 : 3.5, '#2ff3ff', 10);
+      badge(cx, cy - tw * 0.95, tw >= 70 || tool === 'look' ? 'RUSH! tap' : 'RUSH!', '#2ff3ff', Math.sin(t * 5) > 0);
     }
     return;
   }
 }
 function hexA(hex, a) { const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')'; }
 let badgeNear = null;
-function warn(x, y, txt, tx, ty) {
+let later = []; // drawn after all buildings
+function warn(...a) { later.push(() => warnNow(...a)); }
+function badge(...a) { later.push(() => badgeNow(...a)); }
+function warnNow(x, y, txt, tx, ty) {
   const full = tw >= 70 || tool === 'look' || (badgeNear && Math.abs(badgeNear.x - tx) + Math.abs(badgeNear.y - ty) <= 2);
-  if (full) return badge(x, y, txt, '#ff4b6e');
+  if (full) { if (badgeNear && Math.abs(badgeNear.x - tx) + Math.abs(badgeNear.y - ty) <= 1) { diamond(tx, ty); ctx.strokeStyle = 'rgba(255,75,110,0.8)'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(sx(tx, ty), sy(tx, ty) + th / 2); ctx.stroke(); } return badgeNow(x, y, txt, '#ff4b6e'); } // near the pointer: show which square it belongs to
   ctx.fillStyle = '#ff4b6e'; ctx.beginPath(); ctx.arc(x, y - 8, 5.5, 0, 7); ctx.fill();
   ctx.fillStyle = '#fff'; ctx.font = '900 9px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt === 'ROAD' ? 'R' : txt === 'POWER' ? '⚡' : txt === 'FOOD' ? 'F' : '!', x, y - 7.5);
 }
-function badge(x, y, txt, col, pulse) {
+function badgeNow(x, y, txt, col, pulse) {
   ctx.font = '800 12px system-ui, sans-serif';
   const w = ctx.measureText(txt).width + 12;
   ctx.fillStyle = 'rgba(10,6,20,0.88)'; ctx.strokeStyle = col; ctx.lineWidth = pulse ? 2 : 1;
@@ -949,7 +974,7 @@ function tapAt(p, e) {
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, local(e));
   if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); painting = false; down = null; return; }
-  const [px, py] = local(e), p = pick(px, py); hover = p; panned = false;
+  const [px, py] = local(e), p0 = pick(px, py), p = tool === 'road' || tool === 'bull' ? p0 : pickTap(px, py, p0); hover = p; panned = false;
   down = { x: px, y: py, cx: cam.x, cy: cam.y, p };
   painting = !!p && (tool === 'road' || tool === 'bull') && !(at(p.x, p.y).t === 'yatai' && tool === 'road');
   if (painting) { lastPaint = p; place(p.x, p.y); hud(); }
@@ -957,7 +982,7 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   if (pts.has(e.pointerId)) pts.set(e.pointerId, local(e));
   if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); pinch = d; return; }
-  const [px, py] = local(e), p = pick(px, py);
+  const [px, py] = local(e), p0 = pick(px, py), p = tool === 'road' || tool === 'bull' ? p0 : pickTap(px, py, p0);
   if (e.buttons === 0 && e.pointerType === 'mouse') { painting = false; down = null; }
   if (painting) { if (p && lastPaint && (p.x !== lastPaint.x || p.y !== lastPaint.y)) { paintLine(lastPaint, p); lastPaint = p; hud(); } hover = p; return; }
   if (down && Math.hypot(px - down.x, py - down.y) > 8) { panned = true; cam.x = down.cx + px - down.x; cam.y = down.cy + py - down.y; layout(); }
